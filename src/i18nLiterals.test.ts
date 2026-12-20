@@ -105,10 +105,26 @@ const unwrapped = (node: ts.Expression): ts.Expression =>
         ? unwrapped(node.expression)
         : node
 
+/** A template entry one call expects, with its English text. */
+interface ExpectedEntry {
+    /** The call, as `file:line`. */
+    site: string
+    entry: string
+    text: string
+}
+
+/** What {@link fileDefects} finds in one file. */
+interface FileExtraction {
+    /** `file:line` with the reason, for cases 1 to 8 of {@link templateDefects}. */
+    defects: string[]
+    /** The entries each call in the file expects, for case 9. */
+    expected: ExpectedEntry[]
+}
+
 /**
- * Returns `file:line` with the reason for every place in `source` that
- * keeps a translatable string or one of its plural forms out of
- * `i18n/en.pot`, or puts a string there that no code shows.
+ * Returns `file:line` with the reason for every place in `files` that
+ * keeps a translatable string, one of its plural forms, or its English text
+ * out of `i18n/en.pot`, or puts a string there that no code shows.
  *
  * `d2-app-scripts i18n extract` (i18next-scanner) reads every `.js`, `.jsx`,
  * `.ts`, and `.tsx` file as text, comments and test files included, takes
@@ -139,15 +155,64 @@ const unwrapped = (node: ts.Expression): ts.Expression =>
  *  8. a call written otherwise than `i18n.t(` or `i18next.t(` (optional
  *     chaining, a line break, comment, or type argument inside it, a space
  *     before the parenthesis) never reaches the template, since the scanner
- *     finds calls by that text.
- * Case 6 is found by running the extractor's own parser over `source` and
- * requiring the entries each call with a literal key, and no defect of
- * cases 1 to 4, implies: the key with its English text, each literal
- * context's entry, and, with `count`, each entry's plural form with the
- * English plural. The options are read only from an object literal, as the
- * scanner reads them.
+ *     finds calls by that text;
+ *  9. calls that give one entry different English texts all show one of
+ *     them: the extractor reads all files with one parser, in which the
+ *     first call to file an entry keeps its text and later ones change
+ *     nothing, so every call with another text shows the wrong English.
+ * The entries a call expects are those that a call with a literal key, and
+ * no defect of cases 1 to 4, implies: the key with its English text, each
+ * literal context's entry, and, with `count`, each entry's plural form with
+ * the English plural. The options are read only from an object literal, as
+ * the scanner reads them. Case 6 is found by running the extractor's own
+ * parser over each file alone and requiring the entries each of its calls
+ * expects, which a conflict of case 9 within one file also fails at the
+ * later call. Case 9 compares the entries the calls of all `files` expect
+ * and reports every call whose text for an entry differs from another
+ * call's, naming the first call, in the order of `files`, to give each other
+ * text, without saying which text the template keeps, since that depends on
+ * the order in which the extractor reads the files.
  */
-const extractionDefects = (fileName: string, source: string): string[] => {
+const templateDefects = (
+    files: readonly { name: string; source: string }[]
+): string[] => {
+    const extractions = files.map(({ name, source }) =>
+        fileDefects(name, source)
+    )
+    return [
+        ...extractions.flatMap(({ defects }) => defects),
+        ...conflictingTexts(extractions.flatMap(({ expected }) => expected)),
+    ]
+}
+
+/**
+ * Every call in `expected` whose text for an entry differs from the text
+ * another call gives it, with the first call to give each other text.
+ */
+const conflictingTexts = (expected: readonly ExpectedEntry[]): string[] => {
+    const byEntry = new Map<string, ExpectedEntry[]>()
+    for (const item of expected) {
+        byEntry.set(item.entry, [...(byEntry.get(item.entry) ?? []), item])
+    }
+    return expected.flatMap(({ site, entry, text }) => {
+        const others = new Map<string, string>()
+        for (const other of byEntry.get(entry) ?? []) {
+            if (other.text !== text && !others.has(other.text)) {
+                others.set(other.text, other.site)
+            }
+        }
+        return [...others].map(
+            ([otherText, otherSite]) =>
+                `${site} gives ${JSON.stringify(entry)} the text ${JSON.stringify(text)}, where ${otherSite} gives ${JSON.stringify(otherText)}`
+        )
+    })
+}
+
+/**
+ * The defects of cases 1 to 8 of {@link templateDefects} in one file, and
+ * the entries its calls expect.
+ */
+const fileDefects = (fileName: string, source: string): FileExtraction => {
     const file = ts.createSourceFile(
         fileName,
         source,
@@ -155,12 +220,14 @@ const extractionDefects = (fileName: string, source: string): string[] => {
         true,
         scriptKinds[path.extname(fileName)] ?? ts.ScriptKind.TS
     )
-    const found: string[] = []
+    const defects: string[] = []
+    const expectedEntries: ExpectedEntry[] = []
     const calls = new Set<number>()
     let extracted: Record<string, string> | undefined
+    const siteOf = (position: number): string =>
+        `${fileName}:${file.getLineAndCharacterOfPosition(position).line + 1}`
     const at = (position: number, reason: string): void => {
-        const { line } = file.getLineAndCharacterOfPosition(position)
-        found.push(`${fileName}:${line + 1} ${reason}`)
+        defects.push(`${siteOf(position)} ${reason}`)
     }
     const visit = (node: ts.Node): void => {
         if (
@@ -239,6 +306,10 @@ const extractionDefects = (fileName: string, source: string): string[] => {
                           ]
                         : [[base, singular]]
                 )
+                const site = siteOf(start)
+                expectedEntries.push(
+                    ...expected.map(([entry, text]) => ({ site, entry, text }))
+                )
                 extracted ??= extractedEntries(source)
                 for (const [entry, text] of expected) {
                     const actual = Object.hasOwn(extracted, entry)
@@ -263,7 +334,7 @@ const extractionDefects = (fileName: string, source: string): string[] => {
             at(match.index, 'quoted call outside the code')
         }
     }
-    return found
+    return { defects, expected: expectedEntries }
 }
 
 const sourceFiles = (dir: string): string[] =>
@@ -315,7 +386,7 @@ describe('translatable strings', () => {
             `${t} ('Spaced')`,
         ].join('\n')
 
-        expect(extractionDefects('sample.ts', sample)).toEqual([
+        expect(templateDefects([{ name: 'sample.ts', source: sample }])).toEqual([
             'sample.ts:7 key is no single literal',
             'sample.ts:8 key is no single literal',
             'sample.ts:9 key is no single literal',
@@ -340,15 +411,40 @@ describe('translatable strings', () => {
             'sample.ts:24 quoted call outside the code',
             'sample.ts:25 quoted call outside the code',
         ])
+
+        const units = (plural: string): string =>
+            `${t}('{{count}} units', { count: n, defaultValue: '{{count}} unit', defaultValue_plural: '${plural}' })`
+        const first = [
+            `${t}('Save')`,
+            units('{{count}} units'),
+            `${t}('Cancel')`,
+        ].join('\n')
+        const second = [
+            `${t}('Cancel')`,
+            `${t}('Save', 'Save the report')`,
+            units('{{count}} departments'),
+        ].join('\n')
+
+        expect(
+            templateDefects([
+                { name: 'first.ts', source: first },
+                { name: 'second.ts', source: second },
+            ])
+        ).toEqual([
+            'first.ts:1 gives "Save" the text "Save", where second.ts:2 gives "Save the report"',
+            'first.ts:2 gives "{{count}} units_plural" the text "{{count}} units", where second.ts:3 gives "{{count}} departments"',
+            'second.ts:2 gives "Save" the text "Save the report", where first.ts:1 gives "Save"',
+            'second.ts:3 gives "{{count}} units_plural" the text "{{count}} departments", where first.ts:2 gives "{{count}} units"',
+        ])
     })
 
     it('finds none of them in src', () => {
         const root = __dirname
-        const defects = sourceFiles(root).flatMap((file) =>
-            extractionDefects(
-                path.relative(root, file).split(path.sep).join('/'),
-                fs.readFileSync(file, 'utf8')
-            )
+        const defects = templateDefects(
+            sourceFiles(root).map((file) => ({
+                name: path.relative(root, file).split(path.sep).join('/'),
+                source: fs.readFileSync(file, 'utf8'),
+            }))
         )
 
         expect(defects).toEqual([])

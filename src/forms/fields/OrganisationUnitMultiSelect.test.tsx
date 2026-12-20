@@ -51,15 +51,23 @@ describe('OrganisationUnitMultiSelect', () => {
         i18n.changeLanguage('en')
     })
 
+    // Two units with a code surround those without one, so the notice counts
+    // only the units without a code, and those alternate between an empty
+    // code and none, which the picker treats alike.
     const renderWithoutCodes = async (units: number): Promise<void> => {
+        const withoutCode = Array.from({ length: units }, (_, i) => ({
+            id: `uncoded${i}`,
+            code: i % 2 === 0 ? '' : null,
+            displayName: `Unit without a code ${i}`,
+        }))
         mockEngine.query.mockResolvedValue({
             ous: {
                 pager: { page: 1, pageCount: 1 },
-                organisationUnits: Array.from({ length: units }, (_, i) => ({
-                    id: `unit${i}`,
-                    code: null,
-                    displayName: `Unit ${i}`,
-                })),
+                organisationUnits: [
+                    { id: 'coded0', code: 'DEPT_A', displayName: 'Unit A' },
+                    ...withoutCode,
+                    { id: 'coded1', code: 'DEPT_B', displayName: 'Unit B' },
+                ],
             },
         })
         await act(async () => {
