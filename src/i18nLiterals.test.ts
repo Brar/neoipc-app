@@ -160,6 +160,12 @@ interface FileExtraction {
  *     them: the extractor reads all files with one parser, in which the
  *     first call to file an entry keeps its text and later ones change
  *     nothing, so every call with another text shows the wrong English.
+ *     The contexts of one key share its English text as well: the extractor
+ *     files a call with a context under the key alone too (i18next-scanner's
+ *     `contextFallback`, which it leaves on), and i18next looks the key up
+ *     with the context and then without it in one language before it moves
+ *     to the next, so a language that translates the key but not one of its
+ *     contexts shows that context the text of another.
  * The entries a call expects are those that a call with a literal key, and
  * no defect of cases 1 to 4, implies: the key with its English text, each
  * literal context's entry, and, with `count`, each entry's plural form with
@@ -418,11 +424,13 @@ describe('translatable strings', () => {
             `${t}('Save')`,
             units('{{count}} units'),
             `${t}('Cancel')`,
+            `${t}('Partner', { context: 'site', defaultValue: 'Partner site' })`,
         ].join('\n')
         const second = [
             `${t}('Cancel')`,
             `${t}('Save', 'Save the report')`,
             units('{{count}} departments'),
+            `${t}('Partner', { context: 'person', defaultValue: 'Contact person' })`,
         ].join('\n')
 
         expect(
@@ -433,8 +441,10 @@ describe('translatable strings', () => {
         ).toEqual([
             'first.ts:1 gives "Save" the text "Save", where second.ts:2 gives "Save the report"',
             'first.ts:2 gives "{{count}} units_plural" the text "{{count}} units", where second.ts:3 gives "{{count}} departments"',
+            'first.ts:4 gives "Partner" the text "Partner site", where second.ts:4 gives "Contact person"',
             'second.ts:2 gives "Save" the text "Save the report", where first.ts:1 gives "Save"',
             'second.ts:3 gives "{{count}} units_plural" the text "{{count}} departments", where first.ts:2 gives "{{count}} units"',
+            'second.ts:4 gives "Partner" the text "Contact person", where first.ts:4 gives "Partner site"',
         ])
     })
 
