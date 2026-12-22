@@ -16,6 +16,13 @@ Unreleased until it is versioned.
   instead of Node.js 20, which reached its end of life on 30 April 2026 and on which current versions
   of the build tools' dependencies no longer install. `.nvmrc` holds the version for both workflows.
 
+### Removed
+
+- The "Sparse data threshold" field from the Partner and the Reference Report forms: how sparse data
+  may be before a figure is left out is set where the figures are calculated, so it is no longer a
+  choice the app offers. A request that still sends `sparseDataThreshold` reaches a report that uses
+  the threshold it holds itself.
+
 ### Fixed
 
 - The end-to-end suite's render tests wait for a render as long as their render helpers do: the suite's

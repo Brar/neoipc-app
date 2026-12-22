@@ -59,13 +59,6 @@
       "description": "Include departments flagged as test units."
     },
     {
-      "name": "sparseDataThreshold",
-      "type": "integer",
-      "default": "16",
-      "min": "1",
-      "description": "Threshold for sparse-data handling."
-    },
-    {
       "name": "confidenceIntervals",
       "type": "character",
       "default": "rate",

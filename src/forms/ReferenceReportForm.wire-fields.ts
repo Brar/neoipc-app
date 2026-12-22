@@ -25,7 +25,6 @@ export const referenceReportWireFields = [
     'departmentFilter',
     'testUnitFilter',
     'defaultPatientFilter',
-    'sparseDataThreshold',
     'confidenceIntervals',
     'includeIntroductionTexts',
     'includeMethodsTexts',

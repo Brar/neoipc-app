@@ -5,8 +5,8 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1)\n"
-"POT-Creation-Date: 2026-10-08T18:05:07.236Z\n"
-"PO-Revision-Date: 2026-10-08T18:05:07.236Z\n"
+"POT-Creation-Date: 2026-12-22T12:28:13.319Z\n"
+"PO-Revision-Date: 2026-12-22T12:28:13.319Z\n"
 
 msgid "Upload"
 msgstr "Upload"
@@ -393,9 +393,6 @@ msgstr "Advanced (admins only)"
 
 msgid "Include test data"
 msgstr "Include test data"
-
-msgid "Sparse data threshold"
-msgstr "Sparse data threshold"
 
 msgid "Include outlier interpretation"
 msgstr "Include outlier interpretation"

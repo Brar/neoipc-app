@@ -25,7 +25,6 @@ const partnerValues = (
     gestationalAgeTo: null,
     includeNonCorePatients: false,
     includeTestData: false,
-    sparseDataThreshold: null,
     confidenceIntervals: '',
     includeIntroductionTexts: true,
     includeMethodsTexts: true,
@@ -63,7 +62,6 @@ const referenceValues = (
     departmentFilter: [],
     testUnitFilter: null,
     defaultPatientFilter: null,
-    sparseDataThreshold: null,
     confidenceIntervals: '',
     includeIntroductionTexts: true,
     includeMethodsTexts: true,
@@ -169,10 +167,20 @@ describe('buildPartnerReportQuery', () => {
 
     it('emits a numeric zero rather than dropping it as falsy', () => {
         const qs = buildPartnerReportQuery(
-            partnerValues({ sparseDataThreshold: 0 }),
+            partnerValues({ birthWeightFrom: 0 }),
             'pdf'
         )
-        expect(qs.get('sparseDataThreshold')).toBe('0')
+        expect(qs.get('birthWeightFrom')).toBe('0')
+    })
+
+    it('never sends a sparse-data threshold', () => {
+        // The report holds its own threshold. The cast hands the builder a key
+        // an old caller can still send: the client must not put it in the query.
+        const qs = buildPartnerReportQuery(
+            { ...partnerValues(), sparseDataThreshold: 0 } as PartnerReportFormValues,
+            'pdf'
+        )
+        expect(qs.has('sparseDataThreshold')).toBe(false)
     })
 
     it('appends fragmentMode only for the html format', () => {
@@ -270,6 +278,20 @@ describe('buildReferenceReportQuery', () => {
         expect(qs.get('includeBirthWeightFigure')).toBe('true')
         expect(qs.get('includeSecondaryBsiRateTable')).toBe('false')
         expect(qs.get('fragmentMode')).toBe('true')
+    })
+
+    it('never sends a sparse-data threshold', () => {
+        // The report holds its own threshold. The cast hands the builder a key
+        // an old caller can still send, saved-dataset mode included: the
+        // client must not put it in the query.
+        const qs = buildReferenceReportQuery(
+            {
+                ...referenceValues({ referenceDataId: 'saved-1' }),
+                sparseDataThreshold: 0,
+            } as ReferenceReportFormValues,
+            'pdf'
+        )
+        expect(qs.has('sparseDataThreshold')).toBe(false)
     })
 })
 
