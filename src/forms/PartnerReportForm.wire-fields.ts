@@ -24,7 +24,6 @@ export const partnerReportWireFields = [
     'gestationalAgeTo',
     'includeNonCorePatients',
     'includeTestData',
-    'sparseDataThreshold',
     'confidenceIntervals',
     'includeIntroductionTexts',
     'includeMethodsTexts',

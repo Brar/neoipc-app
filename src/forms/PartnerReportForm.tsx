@@ -5,7 +5,6 @@ import {
     CheckboxField,
     Field,
     FileInput,
-    InputField,
     NoticeBox,
     Radio,
     SingleSelectField,
@@ -76,7 +75,6 @@ export interface PartnerReportFormValues {
     gestationalAgeTo: number | null
     includeNonCorePatients: boolean
     includeTestData: boolean
-    sparseDataThreshold: number | null
     confidenceIntervals: ConfidenceIntervalMode | ''
     includeIntroductionTexts: boolean
     includeMethodsTexts: boolean
@@ -120,7 +118,6 @@ export const defaultValues: PartnerReportFormValues = {
     gestationalAgeTo: null,
     includeNonCorePatients: false,
     includeTestData: false,
-    sparseDataThreshold: null,
     confidenceIntervals: '',
     includeIntroductionTexts: true,
     includeMethodsTexts: true,
@@ -738,23 +735,6 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                             }
                         />
                     )}
-                    <InputField
-                        label={i18n.t('Sparse data threshold')}
-                        name="sparseDataThreshold"
-                        type="number"
-                        value={
-                            values.sparseDataThreshold === null
-                                ? ''
-                                : String(values.sparseDataThreshold)
-                        }
-                        onChange={({ value }) =>
-                            setField('sparseDataThreshold')(
-                                value === '' || value === undefined
-                                    ? null
-                                    : Number(value)
-                            )
-                        }
-                    />
                     <CheckboxField
                         name="includeOutlierInterpretation"
                         label={i18n.t('Include outlier interpretation')}

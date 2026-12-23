@@ -3,7 +3,6 @@ import {
     Button,
     Card,
     CheckboxField,
-    InputField,
     NoticeBox,
     Radio,
     SingleSelectField,
@@ -60,7 +59,6 @@ export interface ReferenceReportFormValues {
     testUnitFilter: boolean | null
     /** `null` = backend default. */
     defaultPatientFilter: boolean | null
-    sparseDataThreshold: number | null
     confidenceIntervals: ConfidenceIntervalMode | ''
     includeIntroductionTexts: boolean
     includeMethodsTexts: boolean
@@ -102,7 +100,6 @@ export const defaultValues: ReferenceReportFormValues = {
     departmentFilter: [],
     testUnitFilter: null,
     defaultPatientFilter: null,
-    sparseDataThreshold: null,
     confidenceIntervals: '',
     includeIntroductionTexts: true,
     includeMethodsTexts: true,
@@ -378,24 +375,6 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
                         disabled={usingSavedDataset}
                         error={Boolean(errors.gestationalAge)}
                         validationText={errors.gestationalAge}
-                    />
-                    <InputField
-                        label={i18n.t('Sparse data threshold')}
-                        name="sparseDataThreshold"
-                        type="number"
-                        value={
-                            values.sparseDataThreshold === null
-                                ? ''
-                                : String(values.sparseDataThreshold)
-                        }
-                        disabled={usingSavedDataset}
-                        onChange={({ value }) =>
-                            setField('sparseDataThreshold')(
-                                value === '' || value === undefined
-                                    ? null
-                                    : Number(value)
-                            )
-                        }
                     />
                 </CollapsibleSection>
             )}

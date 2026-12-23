@@ -85,7 +85,6 @@ export const buildReferenceReportQuery = (
     appendString(qs, 'referenceDataId', values.referenceDataId)
     appendString(qs, 'locale', values.locale)
     appendString(qs, 'confidenceIntervals', values.confidenceIntervals)
-    appendNumber(qs, 'sparseDataThreshold', values.sparseDataThreshold)
     appendBool(qs, 'includeIntroductionTexts', values.includeIntroductionTexts)
     appendBool(qs, 'includeMethodsTexts', values.includeMethodsTexts)
     for (const key of includeElementKeys) {
@@ -127,7 +126,6 @@ export const buildPartnerReportQuery = (
     appendString(qs, 'referenceDataFile', values.referenceDataFile)
     appendString(qs, 'locale', values.locale)
     appendString(qs, 'confidenceIntervals', values.confidenceIntervals)
-    appendNumber(qs, 'sparseDataThreshold', values.sparseDataThreshold)
     appendBool(qs, 'includeIntroductionTexts', values.includeIntroductionTexts)
     appendBool(qs, 'includeMethodsTexts', values.includeMethodsTexts)
     appendBool(
