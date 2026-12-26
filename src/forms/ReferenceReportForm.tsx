@@ -166,6 +166,19 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
         )
     }, [datasetPreselected, referenceDataSets])
 
+    // The picker stands only while the listing has datasets, so a
+    // selection must not outlive the listing: it could then be neither
+    // seen nor cleared, and the form would go on suppressing its
+    // live-fetch path for a dataset the listing no longer holds. The
+    // listing is refetched when the page opens and can come back
+    // empty; an empty listing therefore holds an empty selection.
+    useEffect(() => {
+        if (referenceDataSets.length > 0) return
+        setValues((prev) =>
+            prev.referenceDataId === '' ? prev : { ...prev, referenceDataId: '' }
+        )
+    }, [referenceDataSets])
+
     // Without its presets the form offers only Custom, so the content
     // controls unlock at the values they hold.
     const effectivePreset = presetsError === null ? preset : CUSTOM_PRESET
@@ -250,25 +263,31 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
                         </NoticeBox>
                     )}
                 </LiveRegion>
-                <ReferenceDataSelect
-                    datasets={referenceDataSets}
-                    value={values.referenceDataId}
-                    onChange={setField('referenceDataId')}
-                    dataTest="referenceDataId"
-                    allowNone={isAdmin}
-                    countryNames={countryNames}
-                    helpText={
-                        isAdmin
-                            ? i18n.t(
-                                  'Pick a pre-computed dataset, or leave empty ' +
-                                      'to compute reference data live from the ' +
-                                      'admin filters below.'
-                              )
-                            : i18n.t(
-                                  'Pick a pre-computed reference dataset to render.'
-                              )
-                    }
-                />
+                {/* The notice above covers an empty listing; a picker with
+                    nothing to choose would only add a dead control, and a
+                    page carrying both makes the end-to-end suite's
+                    dataset-or-notice locator match two elements. */}
+                {referenceDataSets.length > 0 && (
+                    <ReferenceDataSelect
+                        datasets={referenceDataSets}
+                        value={values.referenceDataId}
+                        onChange={setField('referenceDataId')}
+                        dataTest="referenceDataId"
+                        allowNone={isAdmin}
+                        countryNames={countryNames}
+                        helpText={
+                            isAdmin
+                                ? i18n.t(
+                                      'Pick a pre-computed dataset, or leave empty ' +
+                                          'to compute reference data live from the ' +
+                                          'admin filters below.'
+                                  )
+                                : i18n.t(
+                                      'Pick a pre-computed reference dataset to render.'
+                                  )
+                        }
+                    />
+                )}
             </Card>
 
             {isAdmin && (

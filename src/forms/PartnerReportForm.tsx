@@ -439,6 +439,9 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                             </NoticeBox>
                         )}
                 </LiveRegion>
+                {/* Manual mode shows the picker only while the listing has
+                    datasets; when it is empty the notice above already says
+                    so, and an empty picker would add a dead control. */}
                 {benchmarkMode === 'none' ? null : benchmarkMode === 'auto' ? (
                     autoMatch && (
                         <ReferenceDataCard
@@ -446,7 +449,7 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                             countryNames={countryNames}
                         />
                     )
-                ) : (
+                ) : referenceDataSets.length > 0 ? (
                     <ReferenceDataSelect
                         datasets={referenceDataSets}
                         value={values.referenceDataFile}
@@ -458,7 +461,7 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                                 'compare the partner units against.'
                         )}
                     />
-                )}
+                ) : null}
             </>
         )
 

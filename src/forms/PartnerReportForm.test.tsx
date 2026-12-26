@@ -245,6 +245,53 @@ describe('PartnerReportForm', () => {
         expect(after).toBe(region)
     })
 
+    it('keeps the manual dataset picker off the page while the listing is empty', () => {
+        renderWithDepartment()
+        openMoreOptions()
+        act(() =>
+            host
+                .querySelector<HTMLInputElement>(
+                    'input[name="benchmarkMode"][value="manual"]'
+                )
+                ?.click()
+        )
+
+        expect(statusRegionWith('No reference datasets')).toBeDefined()
+        expect(
+            Array.from(host.querySelectorAll('label')).find((label) =>
+                label.textContent?.includes('Benchmark dataset')
+            )
+        ).toBeUndefined()
+
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['F_NEOIPC_REPORT'] },
+            referenceDataSets: [
+                {
+                    id: 'ds1',
+                    displayName: 'Stored set',
+                    reportingPeriodFrom: '2025-01-01',
+                    reportingPeriodTo: '2025-06-30',
+                    birthWeightFrom: null,
+                    birthWeightTo: null,
+                    gestationalAgeFrom: null,
+                    gestationalAgeTo: null,
+                    countries: [],
+                    includeTestUnits: false,
+                    includeNonCorePatients: false,
+                    createdAt: '2025-07-01T00:00:00Z',
+                },
+            ],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        act(() => root.render(<PartnerReportForm onSubmit={onSubmit} />))
+
+        expect(
+            Array.from(host.querySelectorAll('label')).find((label) =>
+                label.textContent?.includes('Benchmark dataset')
+            )
+        ).toBeDefined()
+    })
+
     it('announces an approximate Auto-match through the benchmark region', () => {
         // A dataset whose birth-weight bound differs from the form's open
         // cohort matches only approximately.

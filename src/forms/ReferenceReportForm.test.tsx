@@ -245,6 +245,82 @@ describe('ReferenceReportForm', () => {
         expect(statusRegionWith('No reference datasets')).toBeDefined()
     })
 
+    it('keeps the dataset picker off the page while the listing is empty', () => {
+        render()
+
+        expect(
+            host.querySelector('[data-test="referenceDataId"]')
+        ).toBeNull()
+
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['ALL'] },
+            referenceDataSets: [
+                {
+                    id: 'ds1',
+                    displayName: 'Stored set',
+                    reportingPeriodFrom: '2025-01-01',
+                    reportingPeriodTo: '2025-06-30',
+                    birthWeightFrom: null,
+                    birthWeightTo: null,
+                    gestationalAgeFrom: null,
+                    gestationalAgeTo: null,
+                    countries: [],
+                    includeTestUnits: false,
+                    includeNonCorePatients: false,
+                    createdAt: '2025-07-01T00:00:00Z',
+                },
+            ],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        render()
+
+        expect(
+            host.querySelector('[data-test="referenceDataId"]')
+        ).not.toBeNull()
+    })
+
+    // The listing is refetched on entry, and that fetch can come back
+    // empty after a dataset had been preselected from the one fetched
+    // at start-up — the last dataset deleted between the two.
+    it('drops the preselected dataset when the listing empties beneath it', () => {
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['ALL'] },
+            referenceDataSets: [
+                {
+                    id: 'ds1',
+                    displayName: 'Stored set',
+                    reportingPeriodFrom: '2025-01-01',
+                    reportingPeriodTo: '2025-06-30',
+                    birthWeightFrom: null,
+                    birthWeightTo: null,
+                    gestationalAgeFrom: null,
+                    gestationalAgeTo: null,
+                    countries: [],
+                    includeTestUnits: false,
+                    includeNonCorePatients: false,
+                    createdAt: '2025-07-01T00:00:00Z',
+                },
+            ],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        render()
+        submit()
+
+        expect(onSubmit).toHaveBeenCalledTimes(1)
+        expect(onSubmit.mock.calls[0][0].referenceDataId).toBe('ds1')
+
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['ALL'] },
+            referenceDataSets: [],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        render()
+        submit()
+
+        expect(onSubmit).toHaveBeenCalledTimes(2)
+        expect(onSubmit.mock.calls[1][0].referenceDataId).toBe('')
+    })
+
     it('keeps an alert region standing empty before a refused generate', () => {
         render()
         openSection('Live-fetch filters')

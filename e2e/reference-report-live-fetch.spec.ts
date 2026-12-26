@@ -43,9 +43,10 @@ import { gotoApp, setDateField, clickGenerate } from './report-actions'
  * is a collapsed disclosure whose body is not in the DOM until its toggle is
  * clicked, so the fields cannot be reached without opening it.
  *
- * A stack with no stored dataset has no picker to set: `ReferenceDataSelect`
- * renders a notice in its place, and with nothing to preselect the form is
- * already in live mode, so that branch goes straight to the toggle.
+ * A stack with no stored dataset has no picker to set: the form keeps the
+ * picker off the page and shows the empty-listing notice instead, and with
+ * nothing to preselect the form is already in live mode, so that branch
+ * goes straight to the toggle.
  */
 const openLiveFetchFilters = async (page: Page): Promise<void> => {
     await gotoApp(page, '/reports/reference')
