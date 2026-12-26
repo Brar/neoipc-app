@@ -282,6 +282,22 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
         deptCountryCodes,
     ])
 
+    // The picker stands only while the listing has datasets, so a picked
+    // dataset must not outlive the listing: it could then be neither seen
+    // nor cleared, and the form would go on submitting a benchmark for a
+    // dataset the listing no longer holds. The listing is refetched when
+    // the page opens and can come back empty; an empty listing therefore
+    // holds an empty selection, in the manual picker and in upload mode
+    // alike.
+    useEffect(() => {
+        if (referenceDataSets.length > 0) return
+        setValues((prev) =>
+            prev.referenceDataFile === ''
+                ? prev
+                : { ...prev, referenceDataFile: '' }
+        )
+    }, [referenceDataSets])
+
     // Content blocks shared by both layouts: in online mode they sit inside
     // "More options" (secondary to the data-fetch fields), in dataFile mode
     // the data-fetch fields are gone so these are promoted to top-level
@@ -339,26 +355,47 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
     // offers manual dataset selection only.
     const benchmarkFields = (manualOnly: boolean) =>
         manualOnly ? (
-            <ReferenceDataSelect
-                datasets={referenceDataSets}
-                value={values.referenceDataFile}
-                // Keep benchmarkMode in step with the picked dataset. The
-                // online view reads benchmarkMode to render its radios, so
-                // without this a dataset picked here (dataFile mode, where the
-                // radios aren't shown) could return to online still showing
-                // "None" while referenceDataFile is set — submitting a
-                // benchmark the visible control says is off.
-                onChange={(id) => {
-                    setField('referenceDataFile')(id)
-                    setBenchmarkMode(id ? 'manual' : 'none')
-                }}
-                countryNames={countryNames}
-                label={i18n.t('Benchmark dataset')}
-                helpText={i18n.t(
-                    'Optional. Pick a saved reference dataset to ' +
-                        'compare the partner units against.'
+            <>
+                {/* ReferenceDataSelect renders only the picker, so the
+                    empty-listing notice is this branch's to carry, in a
+                    region that stays while its text changes. */}
+                <LiveRegion role="status">
+                    {referenceDataSets.length === 0 && (
+                        <NoticeBox
+                            warning
+                            title={i18n.t('No reference datasets')}
+                        >
+                            {i18n.t(
+                                'No saved reference datasets are available yet.'
+                            )}
+                        </NoticeBox>
+                    )}
+                </LiveRegion>
+                {/* An empty picker would add a dead control. */}
+                {referenceDataSets.length > 0 && (
+                    <ReferenceDataSelect
+                        datasets={referenceDataSets}
+                        value={values.referenceDataFile}
+                        // Keep benchmarkMode in step with the picked dataset.
+                        // The online view reads benchmarkMode to render its
+                        // radios, so without this a dataset picked here
+                        // (dataFile mode, where the radios are not shown)
+                        // could return to online still showing "None" while
+                        // referenceDataFile is set — submitting a benchmark
+                        // the visible control says is off.
+                        onChange={(id) => {
+                            setField('referenceDataFile')(id)
+                            setBenchmarkMode(id ? 'manual' : 'none')
+                        }}
+                        countryNames={countryNames}
+                        label={i18n.t('Benchmark dataset')}
+                        helpText={i18n.t(
+                            'Optional. Pick a saved reference dataset to ' +
+                                'compare the partner units against.'
+                        )}
+                    />
                 )}
-            />
+            </>
         ) : (
             <>
                 <fieldset>
