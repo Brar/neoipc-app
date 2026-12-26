@@ -43,9 +43,10 @@ import { gotoApp, setDateField, clickGenerate } from './report-actions'
  * is a collapsed disclosure whose body is not in the DOM until its toggle is
  * clicked, so the fields cannot be reached without opening it.
  *
- * A stack with no stored dataset has no picker to set: `ReferenceDataSelect`
- * renders a notice in its place, and with nothing to preselect the form is
- * already in live mode, so that branch goes straight to the toggle.
+ * A stack with no stored dataset has no picker to set: the form keeps the
+ * picker off the page and shows the empty-listing notice instead, and with
+ * nothing to preselect the form is already in live mode, so that branch
+ * goes straight to the toggle.
  */
 const openLiveFetchFilters = async (page: Page): Promise<void> => {
     await gotoApp(page, '/reports/reference')
@@ -56,7 +57,11 @@ const openLiveFetchFilters = async (page: Page): Promise<void> => {
     // other spec writes to the stack while this one runs (the suite pins one
     // worker).
     const dataset = page.locator('[data-test="referenceDataId"]')
-    const noDatasets = page.getByText('No reference datasets', { exact: true })
+    // The empty-listing notice stands in a status region (WCAG 2.1 Success Criterion 4.1.3):
+    // it announces as a change when the listing arrives empty.
+    const noDatasets = page
+        .locator('[role="status"]')
+        .getByText('No reference datasets', { exact: true })
     await expect(dataset.or(noDatasets)).toBeVisible()
 
     if (await dataset.isVisible()) {
@@ -224,5 +229,25 @@ test.describe('reference report — admin live-fetch filters', () => {
         // distinction this spec exists to make. `appendArray` appends one entry
         // per code, so `getAll` is already the exact list the request carried.
         expect(qs.getAll('departmentFilter')).toEqual(['AT_TEST_TEST'])
+    })
+
+    test('an invalid date window is refused through the alert region', async ({
+        page,
+    }) => {
+        await openLiveFetchFilters(page)
+
+        await setDateField(page, 'reportingPeriodFrom', '2020-01-02')
+        await setDateField(page, 'reportingPeriodTo', '2020-01-01')
+
+        await clickGenerate(page)
+
+        // The correction notice stands in the alert region that mounted with
+        // the page (WCAG 2.1 Success Criterion 4.1.3); that it stood empty
+        // before the click is asserted in `ReferenceReportForm.test.tsx`.
+        await expect(
+            page
+                .locator('[role="alert"]')
+                .getByText('Please correct the highlighted fields')
+        ).toBeVisible()
     })
 })

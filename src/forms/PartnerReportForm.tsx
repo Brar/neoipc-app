@@ -14,6 +14,7 @@ import {
 import React, { FC, useEffect, useMemo, useState } from 'react'
 import { useAppContext } from '../AppContext'
 import { useAuthorities } from '../authority/useAuthorities'
+import LiveRegion from '../components/LiveRegion'
 import {
     COUNTRY_GROUP_CODE,
     DEPARTMENT_GROUP_CODE,
@@ -167,8 +168,11 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
     const [deptRows, setDeptRows] = useState<OrgUnitRow[]>([])
     const [autoMatch, setAutoMatch] = useState<BenchmarkMatch | null>(null)
     // Client-side preconditions are only surfaced after the first Generate
-    // attempt, then re-evaluated live as the user fixes each field.
-    const [submitAttempted, setSubmitAttempted] = useState(false)
+    // attempt, then re-evaluated live as the user fixes each field. The
+    // count, not a flag, lets a repeated press re-insert the notice as new
+    // content: an unchanged node inside the alert region announces nothing.
+    const [submitAttempts, setSubmitAttempts] = useState(0)
+    const submitAttempted = submitAttempts > 0
     const errors = useMemo(
         () => (submitAttempted ? validatePartnerReport(values) : {}),
         [submitAttempted, values]
@@ -278,6 +282,22 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
         deptCountryCodes,
     ])
 
+    // The picker stands only while the listing has datasets, so a picked
+    // dataset must not outlive the listing: it could then be neither seen
+    // nor cleared, and the form would go on submitting a benchmark for a
+    // dataset the listing no longer holds. The listing is refetched when
+    // the page opens and can come back empty; an empty listing therefore
+    // holds an empty selection, in the manual picker and in upload mode
+    // alike.
+    useEffect(() => {
+        if (referenceDataSets.length > 0) return
+        setValues((prev) =>
+            prev.referenceDataFile === ''
+                ? prev
+                : { ...prev, referenceDataFile: '' }
+        )
+    }, [referenceDataSets])
+
     // Content blocks shared by both layouts: in online mode they sit inside
     // "More options" (secondary to the data-fetch fields), in dataFile mode
     // the data-fetch fields are gone so these are promoted to top-level
@@ -335,26 +355,47 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
     // offers manual dataset selection only.
     const benchmarkFields = (manualOnly: boolean) =>
         manualOnly ? (
-            <ReferenceDataSelect
-                datasets={referenceDataSets}
-                value={values.referenceDataFile}
-                // Keep benchmarkMode in step with the picked dataset. The
-                // online view reads benchmarkMode to render its radios, so
-                // without this a dataset picked here (dataFile mode, where the
-                // radios aren't shown) could return to online still showing
-                // "None" while referenceDataFile is set — submitting a
-                // benchmark the visible control says is off.
-                onChange={(id) => {
-                    setField('referenceDataFile')(id)
-                    setBenchmarkMode(id ? 'manual' : 'none')
-                }}
-                countryNames={countryNames}
-                label={i18n.t('Benchmark dataset')}
-                helpText={i18n.t(
-                    'Optional. Pick a saved reference dataset to ' +
-                        'compare the partner units against.'
+            <>
+                {/* ReferenceDataSelect renders only the picker, so the
+                    empty-listing notice is this branch's to carry, in a
+                    region that stays while its text changes. */}
+                <LiveRegion role="status">
+                    {referenceDataSets.length === 0 && (
+                        <NoticeBox
+                            warning
+                            title={i18n.t('No reference datasets')}
+                        >
+                            {i18n.t(
+                                'No saved reference datasets are available yet.'
+                            )}
+                        </NoticeBox>
+                    )}
+                </LiveRegion>
+                {/* An empty picker would add a dead control. */}
+                {referenceDataSets.length > 0 && (
+                    <ReferenceDataSelect
+                        datasets={referenceDataSets}
+                        value={values.referenceDataFile}
+                        // Keep benchmarkMode in step with the picked dataset.
+                        // The online view reads benchmarkMode to render its
+                        // radios, so without this a dataset picked here
+                        // (dataFile mode, where the radios are not shown)
+                        // could return to online still showing "None" while
+                        // referenceDataFile is set — submitting a benchmark
+                        // the visible control says is off.
+                        onChange={(id) => {
+                            setField('referenceDataFile')(id)
+                            setBenchmarkMode(id ? 'manual' : 'none')
+                        }}
+                        countryNames={countryNames}
+                        label={i18n.t('Benchmark dataset')}
+                        helpText={i18n.t(
+                            'Optional. Pick a saved reference dataset to ' +
+                                'compare the partner units against.'
+                        )}
+                    />
                 )}
-            />
+            </>
         ) : (
             <>
                 <fieldset>
@@ -388,21 +429,21 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                         }}
                     />
                 </fieldset>
-                {benchmarkMode === 'none' ? (
-                    <NoticeBox title={i18n.t('No benchmark')}>
-                        {i18n.t(
-                            'The report shows only your data, without a ' +
-                                'reference comparison.'
-                        )}
-                    </NoticeBox>
-                ) : benchmarkMode === 'auto' ? (
-                    autoMatch ? (
-                        <ReferenceDataCard
-                            dataset={autoMatch.dataset}
-                            approximate={!autoMatch.exact}
-                            countryNames={countryNames}
-                        />
-                    ) : (
+                {/* One status region carries whichever benchmark notice
+                    applies. A region per notice would trade nodes as the
+                    choice changes, and a region arriving together with its
+                    text announces unreliably — the change has to happen
+                    inside a region that stays. */}
+                <LiveRegion role="status">
+                    {benchmarkMode === 'none' && (
+                        <NoticeBox title={i18n.t('No benchmark')}>
+                            {i18n.t(
+                                'The report shows only your data, without a ' +
+                                    'reference comparison.'
+                            )}
+                        </NoticeBox>
+                    )}
+                    {benchmarkMode === 'auto' && autoMatch === null && (
                         <NoticeBox title={i18n.t('No benchmark selected')}>
                             {i18n.t(
                                 'No saved reference dataset is available to ' +
@@ -410,8 +451,42 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                                     'without a comparison.'
                             )}
                         </NoticeBox>
+                    )}
+                    {benchmarkMode === 'auto' &&
+                        autoMatch !== null &&
+                        !autoMatch.exact && (
+                            <NoticeBox
+                                warning
+                                title={i18n.t('Approximate match')}
+                            >
+                                {i18n.t(
+                                    'No dataset matched your cohort and country exactly; the closest available was chosen. Switch to manual selection to override.'
+                                )}
+                            </NoticeBox>
+                        )}
+                    {benchmarkMode === 'manual' &&
+                        referenceDataSets.length === 0 && (
+                            <NoticeBox
+                                warning
+                                title={i18n.t('No reference datasets')}
+                            >
+                                {i18n.t(
+                                    'No saved reference datasets are available yet.'
+                                )}
+                            </NoticeBox>
+                        )}
+                </LiveRegion>
+                {/* Manual mode shows the picker only while the listing has
+                    datasets; when it is empty the notice above already says
+                    so, and an empty picker would add a dead control. */}
+                {benchmarkMode === 'none' ? null : benchmarkMode === 'auto' ? (
+                    autoMatch && (
+                        <ReferenceDataCard
+                            dataset={autoMatch.dataset}
+                            countryNames={countryNames}
+                        />
                     )
-                ) : (
+                ) : referenceDataSets.length > 0 ? (
                     <ReferenceDataSelect
                         datasets={referenceDataSets}
                         value={values.referenceDataFile}
@@ -423,7 +498,7 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                                 'compare the partner units against.'
                         )}
                     />
-                )}
+                ) : null}
             </>
         )
 
@@ -536,7 +611,7 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
         <form
             onSubmit={(event) => {
                 event.preventDefault()
-                setSubmitAttempted(true)
+                setSubmitAttempts((n) => n + 1)
                 if (hasErrors(validatePartnerReport(values))) return
                 onSubmit?.(withReportLocale(values, i18n.language, locales))
             }}
@@ -622,20 +697,22 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
             {values.mode === 'online' && (
                 <Card>
                     <h2>{i18n.t('Departments')}</h2>
-                    {noSelectableDepartments && (
-                        <NoticeBox
-                            warning
-                            title={i18n.t('No selectable departments')}
-                        >
-                            {isAdmin
-                                ? i18n.t(
-                                      'All departments in your scope are test units. Turn on "Include test data" under Advanced to select them.'
-                                  )
-                                : i18n.t(
-                                      'All departments in your scope are test units, which are excluded from reports. Ask an administrator to include test data.'
-                                  )}
-                        </NoticeBox>
-                    )}
+                    <LiveRegion role="status">
+                        {noSelectableDepartments && (
+                            <NoticeBox
+                                warning
+                                title={i18n.t('No selectable departments')}
+                            >
+                                {isAdmin
+                                    ? i18n.t(
+                                          'All departments in your scope are test units. Turn on "Include test data" under Advanced to select them.'
+                                      )
+                                    : i18n.t(
+                                          'All departments in your scope are test units, which are excluded from reports. Ask an administrator to include test data.'
+                                      )}
+                            </NoticeBox>
+                        )}
+                    </LiveRegion>
                     <OrganisationUnitMultiSelect
                         name="unitCodes"
                         label={i18n.t('Departments')}
@@ -746,18 +823,21 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
                 </CollapsibleSection>
             )}
 
-            {submitAttempted && hasErrors(errors) && (
-                <NoticeBox
-                    error
-                    title={i18n.t('Please correct the highlighted fields')}
-                >
-                    <ul>
-                        {Object.entries(errors).map(([field, message]) => (
-                            <li key={field}>{message}</li>
-                        ))}
-                    </ul>
-                </NoticeBox>
-            )}
+            <LiveRegion role="alert" atomic={false}>
+                {submitAttempted && hasErrors(errors) && (
+                    <NoticeBox
+                        key={submitAttempts}
+                        error
+                        title={i18n.t('Please correct the highlighted fields')}
+                    >
+                        <ul>
+                            {Object.entries(errors).map(([field, message]) => (
+                                <li key={field}>{message}</li>
+                            ))}
+                        </ul>
+                    </NoticeBox>
+                )}
+            </LiveRegion>
 
             <Button
                 primary

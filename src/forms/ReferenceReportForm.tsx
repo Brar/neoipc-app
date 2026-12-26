@@ -11,6 +11,7 @@ import {
 import React, { FC, useEffect, useMemo, useState } from 'react'
 import { useAppContext } from '../AppContext'
 import { useAuthorities } from '../authority/useAuthorities'
+import LiveRegion from '../components/LiveRegion'
 import {
     COUNTRY_GROUP_CODE,
     DEPARTMENT_GROUP_CODE,
@@ -140,8 +141,11 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
     )
     const [preset, setPreset] = useState<string>('default')
     // Client-side preconditions are only surfaced after the first Generate
-    // attempt, then re-evaluated live as the user fixes each field.
-    const [submitAttempted, setSubmitAttempted] = useState(false)
+    // attempt, then re-evaluated live as the user fixes each field. The
+    // count, not a flag, lets a repeated press re-insert the notice as new
+    // content: an unchanged node inside the alert region announces nothing.
+    const [submitAttempts, setSubmitAttempts] = useState(0)
+    const submitAttempted = submitAttempts > 0
     const errors = useMemo(
         () => (submitAttempted ? validateReferenceReport(values) : {}),
         [submitAttempted, values]
@@ -161,6 +165,19 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
                 : prev
         )
     }, [datasetPreselected, referenceDataSets])
+
+    // The picker stands only while the listing has datasets, so a
+    // selection must not outlive the listing: it could then be neither
+    // seen nor cleared, and the form would go on suppressing its
+    // live-fetch path for a dataset the listing no longer holds. The
+    // listing is refetched when the page opens and can come back
+    // empty; an empty listing therefore holds an empty selection.
+    useEffect(() => {
+        if (referenceDataSets.length > 0) return
+        setValues((prev) =>
+            prev.referenceDataId === '' ? prev : { ...prev, referenceDataId: '' }
+        )
+    }, [referenceDataSets])
 
     // Without its presets the form offers only Custom, so the content
     // controls unlock at the values they hold.
@@ -209,7 +226,7 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
         <form
             onSubmit={(event) => {
                 event.preventDefault()
-                setSubmitAttempted(true)
+                setSubmitAttempts((n) => n + 1)
                 if (hasErrors(validateReferenceReport(values))) return
                 onSubmit?.(withReportLocale(values, i18n.language, locales))
             }}
@@ -236,25 +253,41 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
 
             <Card>
                 <h2>{i18n.t('Reference dataset')}</h2>
-                <ReferenceDataSelect
-                    datasets={referenceDataSets}
-                    value={values.referenceDataId}
-                    onChange={setField('referenceDataId')}
-                    dataTest="referenceDataId"
-                    allowNone={isAdmin}
-                    countryNames={countryNames}
-                    helpText={
-                        isAdmin
-                            ? i18n.t(
-                                  'Pick a pre-computed dataset, or leave empty ' +
-                                      'to compute reference data live from the ' +
-                                      'admin filters below.'
-                              )
-                            : i18n.t(
-                                  'Pick a pre-computed reference dataset to render.'
-                              )
-                    }
-                />
+                <LiveRegion role="status">
+                    {referenceDataSets.length === 0 && (
+                        <NoticeBox
+                            warning
+                            title={i18n.t('No reference datasets')}
+                        >
+                            {i18n.t('No saved reference datasets are available yet.')}
+                        </NoticeBox>
+                    )}
+                </LiveRegion>
+                {/* The notice above covers an empty listing; a picker with
+                    nothing to choose would only add a dead control, and a
+                    page carrying both makes the end-to-end suite's
+                    dataset-or-notice locator match two elements. */}
+                {referenceDataSets.length > 0 && (
+                    <ReferenceDataSelect
+                        datasets={referenceDataSets}
+                        value={values.referenceDataId}
+                        onChange={setField('referenceDataId')}
+                        dataTest="referenceDataId"
+                        allowNone={isAdmin}
+                        countryNames={countryNames}
+                        helpText={
+                            isAdmin
+                                ? i18n.t(
+                                      'Pick a pre-computed dataset, or leave empty ' +
+                                          'to compute reference data live from the ' +
+                                          'admin filters below.'
+                                  )
+                                : i18n.t(
+                                      'Pick a pre-computed reference dataset to render.'
+                                  )
+                        }
+                    />
+                )}
             </Card>
 
             {isAdmin && (
@@ -476,18 +509,21 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
                 )}
             </CollapsibleSection>
 
-            {submitAttempted && hasErrors(errors) && (
-                <NoticeBox
-                    error
-                    title={i18n.t('Please correct the highlighted fields')}
-                >
-                    <ul>
-                        {Object.entries(errors).map(([field, message]) => (
-                            <li key={field}>{message}</li>
-                        ))}
-                    </ul>
-                </NoticeBox>
-            )}
+            <LiveRegion role="alert" atomic={false}>
+                {submitAttempted && hasErrors(errors) && (
+                    <NoticeBox
+                        key={submitAttempts}
+                        error
+                        title={i18n.t('Please correct the highlighted fields')}
+                    >
+                        <ul>
+                            {Object.entries(errors).map(([field, message]) => (
+                                <li key={field}>{message}</li>
+                            ))}
+                        </ul>
+                    </NoticeBox>
+                )}
+            </LiveRegion>
 
             <Button
                 primary

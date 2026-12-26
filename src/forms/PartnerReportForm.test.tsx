@@ -186,4 +186,292 @@ describe('PartnerReportForm', () => {
         expect(governedCheckbox().disabled).toBe(true)
         expect(host.textContent).not.toContain('The content presets could not be loaded')
     })
+
+    const statusRegionWith = (text: string): HTMLElement | undefined =>
+        Array.from(host.querySelectorAll<HTMLElement>('[role="status"]')).find(
+            (region) => region.textContent?.includes(text)
+        )
+
+    const alertRegion = (): HTMLElement => {
+        const found = host.querySelector<HTMLElement>('[role="alert"]')
+        if (!found) throw new Error('no alert region on the page')
+        return found
+    }
+
+    it('keeps an alert region standing empty before a refused generate, and tells the list through it', () => {
+        act(() => root.render(<PartnerReportForm onSubmit={onSubmit} />))
+
+        const region = alertRegion()
+        expect(region.textContent).toBe('')
+
+        submit()
+
+        expect(alertRegion()).toBe(region)
+        expect(region.getAttribute('aria-atomic')).toBe('false')
+        expect(region.textContent).toContain(
+            'Please correct the highlighted fields'
+        )
+    })
+
+    it('re-inserts the refused-generate notice so a second press is announced', () => {
+        act(() => root.render(<PartnerReportForm onSubmit={onSubmit} />))
+        submit()
+
+        const firstNotice = alertRegion().firstElementChild
+        expect(firstNotice).not.toBeNull()
+
+        submit()
+
+        expect(alertRegion().firstElementChild).not.toBe(firstNotice)
+    })
+
+    it('keeps one status region through the benchmark choices', () => {
+        renderWithDepartment()
+        openMoreOptions()
+
+        // No reference datasets exist, so Auto-match has found none.
+        const region = statusRegionWith('No benchmark selected')
+        expect(region).toBeDefined()
+
+        act(() =>
+            host
+                .querySelector<HTMLInputElement>(
+                    'input[name="benchmarkMode"][value="none"]'
+                )
+                ?.click()
+        )
+
+        const after = statusRegionWith('No benchmark')
+        expect(after).toBe(region)
+    })
+
+    it('keeps the manual dataset picker off the page while the listing is empty', () => {
+        renderWithDepartment()
+        openMoreOptions()
+        act(() =>
+            host
+                .querySelector<HTMLInputElement>(
+                    'input[name="benchmarkMode"][value="manual"]'
+                )
+                ?.click()
+        )
+
+        expect(statusRegionWith('No reference datasets')).toBeDefined()
+        expect(
+            Array.from(host.querySelectorAll('label')).find((label) =>
+                label.textContent?.includes('Benchmark dataset')
+            )
+        ).toBeUndefined()
+
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['F_NEOIPC_REPORT'] },
+            referenceDataSets: [
+                {
+                    id: 'ds1',
+                    displayName: 'Stored set',
+                    reportingPeriodFrom: '2025-01-01',
+                    reportingPeriodTo: '2025-06-30',
+                    birthWeightFrom: null,
+                    birthWeightTo: null,
+                    gestationalAgeFrom: null,
+                    gestationalAgeTo: null,
+                    countries: [],
+                    includeTestUnits: false,
+                    includeNonCorePatients: false,
+                    createdAt: '2025-07-01T00:00:00Z',
+                },
+            ],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        act(() => root.render(<PartnerReportForm onSubmit={onSubmit} />))
+
+        expect(
+            Array.from(host.querySelectorAll('label')).find((label) =>
+                label.textContent?.includes('Benchmark dataset')
+            )
+        ).toBeDefined()
+    })
+
+    /** The saved dataset the listing tests hand to the form. */
+    const oneDataSet = (): void => {
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['F_NEOIPC_REPORT'] },
+            referenceDataSets: [
+                {
+                    id: 'ds1',
+                    displayName: 'Stored set',
+                    reportingPeriodFrom: '2025-01-01',
+                    reportingPeriodTo: '2025-06-30',
+                    birthWeightFrom: null,
+                    birthWeightTo: null,
+                    gestationalAgeFrom: null,
+                    gestationalAgeTo: null,
+                    countries: [],
+                    includeTestUnits: false,
+                    includeNonCorePatients: false,
+                    createdAt: '2025-07-01T00:00:00Z',
+                },
+            ],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+    }
+
+    const benchmarkPickerLabel = (): HTMLLabelElement | undefined =>
+        Array.from(host.querySelectorAll('label')).find((label) =>
+            label.textContent?.includes('Benchmark dataset')
+        )
+
+    it('keeps the upload-mode dataset picker off the page while the listing is empty', () => {
+        renderWithDepartment()
+        act(() =>
+            host
+                .querySelector<HTMLInputElement>(
+                    'input[name="mode"][value="dataFile"]'
+                )
+                ?.click()
+        )
+
+        expect(statusRegionWith('No reference datasets')).toBeDefined()
+        expect(benchmarkPickerLabel()).toBeUndefined()
+
+        oneDataSet()
+        act(() => root.render(<PartnerReportForm onSubmit={onSubmit} />))
+
+        expect(benchmarkPickerLabel()).toBeDefined()
+        expect(statusRegionWith('No reference datasets')).toBeUndefined()
+    })
+
+    it('submits no picked dataset once the listing has come back empty', () => {
+        oneDataSet()
+        renderWithDepartment()
+        openMoreOptions()
+        act(() =>
+            host
+                .querySelector<HTMLInputElement>(
+                    'input[name="benchmarkMode"][value="manual"]'
+                )
+                ?.click()
+        )
+
+        // The form must hold the dataset before the listing empties, or
+        // the submission below proves nothing about the clear.
+        expect(benchmarkPickerLabel()).toBeDefined()
+        expect(host.textContent).toContain('Stored set')
+
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['F_NEOIPC_REPORT'] },
+            referenceDataSets: [],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        act(() => root.render(<PartnerReportForm onSubmit={onSubmit} />))
+
+        submit()
+        expect(onSubmit).toHaveBeenCalledTimes(1)
+        expect(onSubmit.mock.calls[0][0].referenceDataFile).toBe('')
+    })
+
+    it('submits no upload-mode pick once the listing has come back empty', () => {
+        oneDataSet()
+        renderWithDepartment()
+        openMoreOptions()
+        // Start without a benchmark, so the held dataset can only come
+        // from the upload-mode picker's own change, not from the
+        // automatic match that ran while the form was online. The
+        // lookups throw rather than no-op, or a gone radio would leave the
+        // automatic match's pick in place while the test still passed.
+        const noneRadio = host.querySelector<HTMLInputElement>(
+            'input[name="benchmarkMode"][value="none"]'
+        )
+        if (!noneRadio) throw new Error('no None benchmark choice to start from')
+        act(() => noneRadio.click())
+        const uploadRadio = host.querySelector<HTMLInputElement>(
+            'input[name="mode"][value="dataFile"]'
+        )
+        if (!uploadRadio) throw new Error('no upload-mode choice to switch to')
+        act(() => uploadRadio.click())
+
+        // The picker opens its list through a portal on document.body.
+        const toggle = host.querySelector<HTMLElement>(
+            '[data-test="dhis2-uicore-select-input"]'
+        )
+        if (!toggle) throw new Error('no benchmark picker in upload mode')
+        act(() => toggle.click())
+        const option = Array.from(
+            document.body.querySelectorAll<HTMLElement>(
+                '[data-test="dhis2-uicore-singleselectoption"]'
+            )
+        ).find((candidate) => candidate.textContent?.includes('Stored set'))
+        if (!option) throw new Error('no stored dataset in the opened picker')
+        act(() => option.click())
+        expect(toggle.textContent).toContain('Stored set')
+
+        // A data file to upload is what the upload mode submits with.
+        const fileInput = host.querySelector<HTMLInputElement>(
+            'input[type="file"]'
+        )
+        if (!fileInput) throw new Error('no data file input in upload mode')
+        Object.defineProperty(fileInput, 'files', {
+            value: [new File(['{}'], 'partner.json', { type: 'application/json' })],
+        })
+        act(() => {
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['F_NEOIPC_REPORT'] },
+            referenceDataSets: [],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        act(() => root.render(<PartnerReportForm onSubmit={onSubmit} />))
+
+        submit()
+        expect(onSubmit).toHaveBeenCalledTimes(1)
+        expect(onSubmit.mock.calls[0][0].referenceDataFile).toBe('')
+    })
+
+    it('announces an approximate Auto-match through the benchmark region', () => {
+        // A dataset whose birth-weight bound differs from the form's open
+        // cohort matches only approximately.
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['F_NEOIPC_REPORT'] },
+            referenceDataSets: [
+                {
+                    id: 'ds1',
+                    displayName: 'Narrow cohort',
+                    reportingPeriodFrom: '2025-01-01',
+                    reportingPeriodTo: '2025-06-30',
+                    birthWeightFrom: 800,
+                    birthWeightTo: null,
+                    gestationalAgeFrom: null,
+                    gestationalAgeTo: null,
+                    countries: [],
+                    includeTestUnits: false,
+                    includeNonCorePatients: false,
+                    createdAt: '2025-07-01T00:00:00Z',
+                },
+            ],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        renderWithDepartment()
+        openMoreOptions()
+
+        expect(statusRegionWith('Approximate match')).toBeDefined()
+    })
+
+    it('says the preset failure under the field, not around the whole field', () => {
+        withPresets(new Error('502 Bad Gateway'))
+        renderWithDepartment()
+        openMoreOptions()
+
+        expect(
+            statusRegionWith('The content presets could not be loaded')
+        ).toBeDefined()
+        // The field itself stands outside the region: a region around the
+        // whole field would repeat the control with every notice change.
+        const presetLabel = Array.from(host.querySelectorAll('label')).find(
+            (label) => label.textContent?.includes('Content preset')
+        )
+        expect(presetLabel).toBeDefined()
+        expect(presetLabel?.closest('[role="status"]')).toBeNull()
+    })
 })
