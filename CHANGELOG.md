@@ -22,9 +22,16 @@ Unreleased until it is versioned.
   may be before a figure is left out is set where the figures are calculated, so it is no longer a
   choice the app offers. A request that still sends `sparseDataThreshold` reaches a report that uses
   the threshold it holds itself.
+- The empty dataset picker of the Reference Report form and of the Partner Report's dataset selection
+  where no reference dataset is stored: the notice that says so stands alone. A dataset picked before
+  the list came back empty is no longer sent with the request.
 
 ### Fixed
 
+- Screen readers announce the app's status, error, and success messages as they appear (WCAG 2.1,
+  success criterion 4.1.3): the fields to correct after a refused generate, again at each further
+  press, failed loads, the rendering of a report and its end, and uploads, deletions, and removals,
+  which now show a short line when they succeed.
 - The end-to-end suite's render tests wait for a render as long as their render helpers do: the suite's
   90-second test timeout cut that wait short, and a Partner Report PDF, which the reporting service takes
   over a minute to render in CI, failed its test while it was still rendering. The rest of a test keeps
