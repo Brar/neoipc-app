@@ -29,6 +29,9 @@ Unreleased until it is versioned.
 - The empty dataset picker of the Reference Report form and of the Partner Report's dataset selection
   where no reference dataset is stored: the notice that says so stands alone. A dataset picked before
   the list came back empty is no longer sent with the request.
+- The `yarn i18n:extract` script: its extraction wrote the template without the app manifest's
+  strings — the app title, its description, and the command-palette shortcuts — which only the
+  build's extraction carries. `yarn build` is the template's only writer.
 
 ### Fixed
 
