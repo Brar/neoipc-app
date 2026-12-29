@@ -33,6 +33,10 @@ Unreleased until it is versioned.
   account's own capture units' subtrees and joins the answers, where it had relied on DHIS2's
   `withinUserHierarchy` filter, which since 2.42 matches only organisation units holding *every*
   capture unit in its path and so matched nothing.
+- Departments marked as test units by the `IsTestunit` attribute — which the reports' data layer
+  leaves out like `TEST_UNITS` group members do — are no longer offered by, or left in, the report
+  forms' department picker unless test data is included: one picked alone failed the render, and one
+  picked with others vanished from the report.
 - Screen readers announce the app's status, error, and success messages as they appear (WCAG 2.1,
   success criterion 4.1.3): the fields to correct after a refused generate, again at each further
   press, failed loads, the rendering of a report and its end, and uploads, deletions, and removals,

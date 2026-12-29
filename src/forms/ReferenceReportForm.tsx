@@ -212,11 +212,13 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
     }
 
     const usingSavedDataset = values.referenceDataId !== ''
-    // `TEST_UNITS` holds departments, so this is the one picker the setting
-    // can act on — a test department picked while the data layer drops it
-    // would fail the render when picked alone and be left out of it when
-    // picked with others. Countries are never members, which is why that
-    // picker takes no exclusion.
+    // `TEST_UNITS` holds departments — and so do the departments the
+    // `IsTestunit` attribute flags on their own, which the exclusion covers
+    // together with the group — so this is the one picker the setting can act
+    // on: a test department picked while the data layer drops it would fail
+    // the render when picked alone and be left out of it when picked with
+    // others. Countries are never test units, which is why that picker takes
+    // no exclusion.
     const departmentExcludeGroups = useMemo(
         () => (values.testUnitFilter === false ? [] : [TEST_UNITS_GROUP_CODE]),
         [values.testUnitFilter]

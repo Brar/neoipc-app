@@ -1,4 +1,5 @@
 import {
+    ORG_UNIT_ROW_FIELDS,
     OrgUnitRow,
     allCodedUnitsExcluded,
     ancestorCountryCodesForSelection,
@@ -6,18 +7,24 @@ import {
     captureUnitsToRead,
     desiredSelection,
     loadOrgUnitRows,
+    orgUnitsPageQuery,
     pickableCodeSet,
 } from './orgUnits'
 
 const row = (
     code: string | null,
     groups: string[] = [],
-    ancestors: { code: string | null; groups: string[] }[] = []
+    ancestors: { code: string | null; groups: string[] }[] = [],
+    attributes: { code: string | null; value: string | boolean | null }[] = []
 ): OrgUnitRow => ({
     id: code ?? 'no-code',
     code,
     displayName: code ?? 'Unnamed',
     organisationUnitGroups: groups.map((c) => ({ code: c })),
+    attributeValues: attributes.map((a) => ({
+        value: a.value,
+        attribute: { code: a.code },
+    })),
     ancestors: ancestors.map((a) => ({
         code: a.code,
         organisationUnitGroups: a.groups.map((c) => ({ code: c })),
@@ -171,6 +178,88 @@ describe('allCodedUnitsExcluded', () => {
     it('is false when there are no coded units at all', () => {
         const rows = [row(null, ['TEST_UNITS'])]
         expect(allCodedUnitsExcluded(rows, ['TEST_UNITS'])).toBe(false)
+    })
+})
+
+// neoipcr counts a department as a test unit when it is a member of the
+// `TEST_UNITS` group **or** carries the `IsTestunit` attribute itself, and
+// drops both kinds unless "Include test data" is on. The pickers must agree
+// with the data layer, or a department flagged only by the attribute is
+// offered, picked — and either aborts the render alone or vanishes from it
+// beside others.
+describe('test-unit exclusion by the IsTestunit attribute', () => {
+    const TEST = 'TEST_UNITS'
+    const flagged = (
+        code: string,
+        value: string | boolean | null,
+        attributeCode = 'IsTestunit'
+    ): OrgUnitRow =>
+        row(code, ['NEO_DEPARTMENT'], [], [{ code: attributeCode, value }])
+
+    it('drops a department carrying the attribute as true when test units are excluded', () => {
+        const rows = [row('D1', ['NEO_DEPARTMENT']), flagged('T1', 'true')]
+        const set = pickableCodeSet(rows, [TEST])
+        expect(set.has('D1')).toBe(true)
+        expect(set.has('T1')).toBe(false)
+    })
+
+    it('reads the attribute as a DHIS2 boolean value too', () => {
+        const rows = [row('D1', ['NEO_DEPARTMENT']), flagged('T1', true)]
+        expect(pickableCodeSet(rows, [TEST]).has('T1')).toBe(false)
+    })
+
+    it('keeps every coded row when test units are not excluded', () => {
+        const rows = [flagged('T1', 'true'), row('D2', ['NEO_DEPARTMENT'])]
+        expect([...pickableCodeSet(rows, [])].sort()).toEqual(['D2', 'T1'])
+    })
+
+    it('counts only true: false, blank, other text, and a false-ish one stay pickable', () => {
+        const rows = [
+            flagged('K1', 'false'),
+            flagged('K2', ''),
+            flagged('K3', '1'),
+            flagged('K4', null),
+        ]
+        expect([...pickableCodeSet(rows, [TEST])].sort()).toEqual([
+            'K1',
+            'K2',
+            'K3',
+            'K4',
+        ])
+    })
+
+    it('reads true regardless of case and surrounding blanks', () => {
+        const rows = [flagged('T1', ' TRUE '), flagged('T2', 'True')]
+        expect(pickableCodeSet(rows, [TEST]).size).toBe(0)
+    })
+
+    it('resolves the attribute by its exact code, so no other attribute flags a unit', () => {
+        const rows = [
+            flagged('K1', 'true', 'IsTestunitX'),
+            flagged('K2', 'true', 'istestunit'),
+        ]
+        expect([...pickableCodeSet(rows, [TEST])].sort()).toEqual(['K1', 'K2'])
+    })
+
+    it('holds the all-excluded notice when every coded unit is flagged only by the attribute', () => {
+        const rows = [flagged('T1', 'true'), flagged('T2', true)]
+        expect(allCodedUnitsExcluded(rows, [TEST])).toBe(true)
+    })
+
+    it('reconciles an attribute-flagged department out of the selection once test units are excluded', () => {
+        const rows = [row('D1', ['NEO_DEPARTMENT']), flagged('T1', 'true')]
+        expect(desiredSelection(rows, [TEST], ['D1', 'T1'], false)).toEqual([
+            'D1',
+        ])
+    })
+
+    it('fetches the attribute values with the rows the pickers load', () => {
+        const params = (
+            orgUnitsPageQuery('NEO_DEPARTMENT', 'u1', ORG_UNIT_ROW_FIELDS, 1) as {
+                ous: { params: Record<string, unknown> }
+            }
+        ).ous.params
+        expect(params.fields).toContain('attributeValues[value,attribute[code]]')
     })
 })
 

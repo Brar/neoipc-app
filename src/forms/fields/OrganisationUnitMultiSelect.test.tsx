@@ -250,4 +250,36 @@ describe('OrganisationUnitMultiSelect', () => {
         expect(host.querySelector('[data-test="departmentFilter"]')).toBeNull()
         expect(onRowsLoaded).not.toHaveBeenCalled()
     })
+
+    // neoipcr treats a department as a test unit when it carries the
+    // `IsTestunit` attribute even without `TEST_UNITS` group membership; a
+    // selection holding one must reconcile out exactly as a grouped test
+    // department does, or the render it enables aborts or silently narrows.
+    it('reconciles a department flagged only by the IsTestunit attribute out of the selection while test units are excluded', async () => {
+        const testUnit: OrgUnitRow = {
+            id: 't1',
+            code: 'DEPT_T',
+            displayName: 'Test Laboratory Ward',
+            attributeValues: [
+                { value: 'true', attribute: { code: 'IsTestunit' } },
+            ],
+        }
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [row('d1', 'DEPT_A', 'Internal Medicine'), testUnit],
+            },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+
+        await settle()
+
+        expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
+    })
 })

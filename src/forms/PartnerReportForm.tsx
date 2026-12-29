@@ -212,11 +212,13 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
             ),
         [deptRows, values.unitCodes]
     )
-    // Members of the `TEST_UNITS` group (e.g. AT_TEST_TEST2) are dropped by
-    // neoipcr unless include_test_data is set, so the picker offers them only
-    // when "Include test data" is checked — otherwise one picked alone fails
-    // the render and one picked with others is left out of it. Switching the
-    // box off reconciles any already-selected member out of the picker.
+    // neoipcr drops test departments unless include_test_data is set — the
+    // members of the `TEST_UNITS` group (e.g. AT_TEST_TEST2) and, alike to
+    // membership, the departments flagged by the `IsTestunit` attribute on
+    // their own — so the picker offers them only when "Include test data" is
+    // checked; otherwise one picked alone fails the render and one picked
+    // with others is left out of it. Switching the box off reconciles any
+    // already-selected test department out of the picker.
     const departmentExcludeGroups = useMemo(
         () => (values.includeTestData ? [] : [TEST_UNITS_GROUP_CODE]),
         [values.includeTestData]

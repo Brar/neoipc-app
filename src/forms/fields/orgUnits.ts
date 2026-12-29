@@ -1,3 +1,8 @@
+import {
+    TEST_UNIT_ATTRIBUTE_CODE,
+    TEST_UNITS_GROUP_CODE,
+} from '../../config/dhis2Constants'
+
 /**
  * A single org-unit row as fetched by {@link loadOrgUnitRows}. Beyond the
  * `code` the pickers select on, each row carries the data the report
@@ -7,7 +12,10 @@
  *  - `ancestors[code,organisationUnitGroups[code]]` — so a department
  *    can be resolved to its country (the ancestor in the `COUNTRY`
  *    group) for benchmark Auto-match, without depending on hierarchy
- *    depth.
+ *    depth;
+ *  - `attributeValues[value,attribute[code]]` — the `IsTestunit` attribute,
+ *    which marks a test department on its own, like `TEST_UNITS`
+ *    membership does (see `dhis2Constants` and {@link pickableCodeSet}).
  */
 export interface OrgUnitRow {
     id: string
@@ -15,6 +23,10 @@ export interface OrgUnitRow {
     displayName: string
     parent?: { displayName: string }
     organisationUnitGroups?: { code: string | null }[]
+    attributeValues?: {
+        value: string | boolean | null
+        attribute: { code: string | null }
+    }[]
     ancestors?: {
         code: string | null
         organisationUnitGroups?: { code: string | null }[]
@@ -49,11 +61,12 @@ export interface CaptureUnit {
 /** Fields of `/api/me` the subtree reads are derived from. */
 export const CAPTURE_UNIT_FIELDS = 'organisationUnits[id,path]'
 
-/** The row fields the pickers need (group membership + ancestors). */
+/** The row fields the pickers need (group membership + ancestors + the test-unit attribute). */
 export const ORG_UNIT_ROW_FIELDS =
     'id,code,displayName,parent[displayName],' +
     'organisationUnitGroups[code],' +
-    'ancestors[code,organisationUnitGroups[code]]'
+    'ancestors[code,organisationUnitGroups[code]],' +
+    'attributeValues[value,attribute[code]]'
 
 /** The row fields the name lookup needs. */
 export const ORG_UNIT_NAME_FIELDS = 'id,code,displayName'
@@ -229,24 +242,58 @@ export const ancestorCountryCodesForSelection = (
 }
 
 /**
- * The set of pickable `code`s in `rows`: those with a non-empty code that do
- * not belong to any group in `excludeGroupCodes`. `OrganisationUnitMultiSelect`
- * shares one call across the option list, the crash-guard on `selected`, and
- * the selection reconciliation, so all three agree on exactly what is
- * currently pickable.
+ * True when the row carries the `IsTestunit` attribute as true — the way a
+ * department is marked a test unit on its own, apart from `TEST_UNITS`
+ * group membership, which neoipcr reads alongside it (its test-unit lookup
+ * filters the attribute with `:eq:true` server-side; see
+ * `TEST_UNIT_ATTRIBUTE_CODE`). The Web API serializes an attribute value as
+ * a JSON string or null — never a JSON boolean or number — so the text form
+ * decides: trimmed and lower-cased, only `true` flags. The lower-casing is
+ * deliberate and errs one way: offering a unit the data layer would drop
+ * breaks the report — an abort on its own, or a silent absence beside other
+ * units — while a unit wrongly left out only costs a choice the user notices
+ * and questions. So a sloppily entered `True` counts as flagged even where
+ * the data layer's exact `true` match would keep it. Any other value —
+ * `false`, blank, other text — leaves the row pickable. The `value === true`
+ * branch is defensive only: the metadata API has no typed organization-unit
+ * attribute serialization (verified against DHIS2 2.40 core), yet a boolean
+ * reaching here would mean a test unit and is treated as one.
+ */
+const carriesTestUnitAttribute = (row: OrgUnitRow): boolean =>
+    (row.attributeValues ?? []).some(
+        (attribute) =>
+            attribute.attribute?.code === TEST_UNIT_ATTRIBUTE_CODE &&
+            (attribute.value === true ||
+                (typeof attribute.value === 'string' &&
+                    attribute.value.trim().toLowerCase() === 'true'))
+    )
+
+/**
+ * The set of pickable `code`s in `rows`: those with a non-empty code that
+ * are not test units while `excludeGroupCodes` holds `TEST_UNITS`. A row is
+ * a test unit when it belongs to any excluded group **or** carries the
+ * `IsTestunit` attribute as true (see {@link carriesTestUnitAttribute}),
+ * because neoipcr drops both kinds before applying any department filter
+ * and the picker must never offer what the data layer removes.
+ * `OrganisationUnitMultiSelect` shares one call across the option list,
+ * the crash-guard on `selected`, and the selection reconciliation, so all
+ * three agree on exactly what is currently pickable.
  */
 export const pickableCodeSet = (
     rows: OrgUnitRow[],
     excludeGroupCodes: readonly string[]
 ): Set<string> => {
     const excluded = new Set(excludeGroupCodes)
+    const excludeTestUnits = excluded.has(TEST_UNITS_GROUP_CODE)
     const codes = new Set<string>()
     for (const row of rows) {
         if (row.code === null || row.code === '') continue
-        const inExcluded = (row.organisationUnitGroups ?? []).some(
+        const inExcludedGroup = (row.organisationUnitGroups ?? []).some(
             (group) => group.code !== null && excluded.has(group.code)
         )
-        if (!inExcluded) codes.add(row.code)
+        if (inExcludedGroup || (excludeTestUnits && carriesTestUnitAttribute(row)))
+            continue
+        codes.add(row.code)
     }
     return codes
 }

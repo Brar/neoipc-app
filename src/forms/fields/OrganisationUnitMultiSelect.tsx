@@ -26,10 +26,12 @@ interface OrganisationUnitMultiSelectProps {
      * Optional org-unit group codes to *exclude* from the pickable
      * options — the complement of {@link groupCode}'s include filter. A
      * row belonging to any of these groups is dropped from the list and
-     * reconciled out of the current selection. The report forms pass
-     * `TEST_UNITS` on their department picker unless "Include test data"
-     * is on, so the members of that group are offered (and stay selected)
-     * only while it is.
+     * reconciled out of the current selection; holding `TEST_UNITS` also
+     * drops rows carrying the `IsTestunit` attribute as true, which
+     * neoipcr treats as test units exactly like group members (see
+     * {@link pickableCodeSet}). The report forms pass `TEST_UNITS` on
+     * their department picker unless "Include test data" is on, so test
+     * departments are offered (and stay selected) only while it is.
      */
     excludeGroupCodes?: string[]
     /**

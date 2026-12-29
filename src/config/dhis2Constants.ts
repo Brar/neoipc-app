@@ -50,9 +50,20 @@ export const ELIGIBLE_PATIENTS_GROUP_CODE = 'NEOIPC_ALL_PATIENTS_ELIGIBLE'
  * out of the report, and a filter naming only such members fails the render
  * (`neoipcr_empty_department_filter`). The report forms' department
  * pickers therefore leave out the direct members of this group unless
- * "Include test data" is on; they read group membership and nothing else.
+ * "Include test data" is on.
  */
 export const TEST_UNITS_GROUP_CODE = 'TEST_UNITS'
+
+/**
+ * Code of the organisation-unit attribute that marks a test department on
+ * its own: neoipcr drops a unit carrying it with value `true` under the
+ * same `include_test_data` rule as a `TEST_UNITS` member
+ * (`dhis2-metadata.R` reads group membership **and** this attribute), so
+ * the pickers must exclude both kinds together — a department flagged
+ * only here is otherwise offered, picked, and then dropped or aborted by
+ * the data layer alone.
+ */
+export const TEST_UNIT_ATTRIBUTE_CODE = 'IsTestunit'
 
 /**
  * Base path under which the new NeoIPC-Reporting service is mounted in
