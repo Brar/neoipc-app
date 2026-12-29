@@ -5,10 +5,10 @@ import React, { FC, useEffect, useRef, useState } from 'react'
 import LiveRegion from '../../components/LiveRegion'
 import styles from '../formLayout.module.css'
 import {
+    ORG_UNIT_ROW_FIELDS,
     OrgUnitRow,
-    OrgUnitsPage,
     desiredSelection,
-    orgUnitsQuery,
+    loadOrgUnitRows,
     pickableCodeSet,
 } from './orgUnits'
 
@@ -81,9 +81,10 @@ interface OrganisationUnitMultiSelectProps {
 /**
  * Multi-select picker for orgUnits of a specific NeoIPC role
  * (Country / Hospital / Department). The list is filtered to
- *   - orgUnits within the current user's data-view hierarchy
- *     (`withinUserHierarchy`)
- *   - orgUnits in the role's org-unit group (the `groupCode` prop).
+ *   - orgUnits in the role's org-unit group (the `groupCode` prop)
+ *   - orgUnits within one of the current account's own capture units'
+ *     subtrees, read through `path:like:<UID>` per capture unit — see
+ *     {@link loadOrgUnitRows} for why `withinUserHierarchy` is not used.
  *
  * Role is identified by group membership, not hierarchy level — see
  * `dhis2Constants` for why level is not a stable contract.
@@ -132,22 +133,7 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         setRows(null)
         setError(null)
 
-        const fetchAllPages = async (): Promise<OrgUnitRow[]> => {
-            const collected: OrgUnitRow[] = []
-            let page = 1
-            let pageCount = 1
-            do {
-                const result = (await engine.query(
-                    orgUnitsQuery(groupCode, page)
-                )) as unknown as OrgUnitsPage
-                collected.push(...result.ous.organisationUnits)
-                pageCount = result.ous.pager?.pageCount ?? 1
-                page += 1
-            } while (page <= pageCount)
-            return collected
-        }
-
-        fetchAllPages()
+        loadOrgUnitRows(engine, groupCode, ORG_UNIT_ROW_FIELDS)
             .then((all) => {
                 if (!cancelled) {
                     setRows(all)

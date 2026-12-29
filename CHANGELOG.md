@@ -28,6 +28,11 @@ Unreleased until it is versioned.
 
 ### Fixed
 
+- The department, hospital, and country pickers and the names of pre-selected units no longer come up
+  empty for an account whose capture units sit in separate subtrees: the app now reads each of the
+  account's own capture units' subtrees and joins the answers, where it had relied on DHIS2's
+  `withinUserHierarchy` filter, which since 2.42 matches only organisation units holding *every*
+  capture unit in its path and so matched nothing.
 - Screen readers announce the app's status, error, and success messages as they appear (WCAG 2.1,
   success criterion 4.1.3): the fields to correct after a refused generate, again at each further
   press, failed loads, the rendering of a report and its end, and uploads, deletions, and removals,

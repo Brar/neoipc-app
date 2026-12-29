@@ -3,7 +3,9 @@ import {
     allCodedUnitsExcluded,
     ancestorCountryCodesForSelection,
     anySelectedInGroup,
+    captureUnitsToRead,
     desiredSelection,
+    loadOrgUnitRows,
     pickableCodeSet,
 } from './orgUnits'
 
@@ -24,6 +26,54 @@ const row = (
 
 const ELIGIBLE = 'NEOIPC_ALL_PATIENTS_ELIGIBLE'
 const COUNTRY = 'COUNTRY'
+
+describe('captureUnitsToRead', () => {
+    // The UIDs have DHIS2's eleven-character form, so a path lists them as
+    // whole segments between slashes and a near miss never prunes.
+    it('keeps capture units in separate subtrees', () => {
+        const hospital = { id: 'QWERTYUI111', path: '/QWERTYUI111' }
+        const clinic = { id: 'ABCDEFGH123', path: '/ABCDEFGH123' }
+        expect(captureUnitsToRead([hospital, clinic])).toEqual([
+            hospital,
+            clinic,
+        ])
+    })
+
+    it('keeps units of a like-shaped UID in separate subtrees', () => {
+        const outer = { id: 'QWERTYUI111', path: '/QWERTYUI111' }
+        const underOther = {
+            id: 'QWERTYUI112',
+            path: '/ABCDEFGH123/QWERTYUI112',
+        }
+        expect(captureUnitsToRead([outer, underOther])).toEqual([
+            outer,
+            underOther,
+        ])
+    })
+
+    it('prunes every capture unit beneath another, whole chains alike', () => {
+        const country = { id: 'IkelFsGOYXa', path: '/IkelFsGOYXa' }
+        const hospital = { id: 'VrkTqzLmPcb', path: '/IkelFsGOYXa/VrkTqzLmPcb' }
+        const ward = {
+            id: 'NxUdHjYsWre',
+            path: '/IkelFsGOYXa/VrkTqzLmPcb/NxUdHjYsWre',
+        }
+        expect(captureUnitsToRead([country, hospital, ward])).toEqual([country])
+    })
+
+    it('follows the order of /api/me', () => {
+        const ward = {
+            id: 'NxUdHjYsWre',
+            path: '/IkelFsGOYXa/VrkTqzLmPcb/NxUdHjYsWre',
+        }
+        const hospital = { id: 'VrkTqzLmPcb', path: '/IkelFsGOYXa/VrkTqzLmPcb' }
+        const other = { id: 'QWERTYUI111', path: '/QWERTYUI111' }
+        expect(captureUnitsToRead([ward, hospital, other])).toEqual([
+            hospital,
+            other,
+        ])
+    })
+})
 
 describe('anySelectedInGroup', () => {
     const rows = [
@@ -183,5 +233,170 @@ describe('desiredSelection', () => {
                 desiredSelection(rows, [TEST], ['AT_TEST_TEST', 'AT_TEST_TEST2'], true)
             ).toEqual(['AT_TEST_TEST'])
         })
+    })
+})
+
+// The reads behind the pickers and the name lookup: DHIS2 2.42 and later
+// join `withinUserHierarchy` across capture units with AND, so the app must
+// ask for each capture unit's subtree itself (`path:like:<UID>`) and join the
+// answers. These tests hold the two halves of that contract: what goes out
+// (every organisation-unit request carries the account's own path filter)
+// and what comes back (the union of the subtrees, or a failure).
+const FIELDS = 'id,code,displayName'
+
+interface CaptureUnit {
+    id: string
+    path: string
+}
+
+interface FakeReads {
+    // The account's capture units, as /api/me lists them.
+    units: CaptureUnit[]
+    // The rows each subtree read answers with, by capture unit id.
+    rowsByUnit?: Record<string, OrgUnitRow[]>
+    // Pages per subtree read, for a read that spans more than one page.
+    pagesByUnit?: Record<string, OrgUnitRow[][]>
+    // A capture unit whose subtree read fails.
+    failUnit?: string
+}
+
+interface FakeEngine {
+    engine: { query: jest.Mock }
+    query: jest.Mock
+    organisationUnitCalls: () => { params: Record<string, unknown> }[]
+    pathFilters: (unitId: string) => number
+}
+
+const fakeEngine = ({ units, rowsByUnit = {}, pagesByUnit = {}, failUnit }: FakeReads): FakeEngine => {
+    const queries: { ous?: { params: Record<string, unknown> } }[] = []
+    const query = jest.fn(async (q: { ous?: { params: Record<string, unknown> } }) => {
+        if ('me' in q) {
+            return { me: { organisationUnits: units } }
+        }
+        queries.push(q)
+        const params = q.ous?.params as Record<string, unknown>
+        const filter = params.filter as string[]
+        const like = filter.find((f) => f.startsWith('path:like:'))
+        if (like === undefined) {
+            throw new Error(`subtree read sent without a path:like filter: ${JSON.stringify(filter)}`)
+        }
+        const unitId = like.slice('path:like:'.length)
+        if (unitId === failUnit) {
+            throw new Error(`read of ${unitId} failed`)
+        }
+        const pages = pagesByUnit[unitId] ?? [rowsByUnit[unitId] ?? []]
+        const page = params.page as number
+        return {
+            ous: {
+                pager: { page, pageCount: pages.length },
+                organisationUnits: pages[page - 1] ?? [],
+            },
+        }
+    })
+    return {
+        engine: { query },
+        query,
+        organisationUnitCalls: () =>
+            queries.map((q) => ({ params: q.ous?.params as Record<string, unknown> })),
+        pathFilters: (unitId: string) =>
+            queries.filter((q) =>
+                (q.ous?.params as { filter: string[] }).filter.includes(`path:like:${unitId}`)
+            ).length,
+    }
+}
+
+const unitRow = (id: string, code: string): OrgUnitRow => ({
+    id,
+    code,
+    displayName: `Unit ${code}`,
+})
+
+describe('loadOrgUnitRows', () => {
+    it('reads the account itself for its own capture units, ids and paths only', async () => {
+        const { engine, query, organisationUnitCalls } = fakeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+        })
+        await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        const meQuery = query.mock.calls[0][0] as {
+            me: { resource: string; params: Record<string, unknown> }
+        }
+        expect(meQuery.me.resource).toBe('me')
+        expect(meQuery.me.params.fields).toBe('organisationUnits[id,path]')
+        expect(organisationUnitCalls().length).toBe(1)
+    })
+
+    it('offers an account with two capture units in separate subtrees both subtrees joined', async () => {
+        const { engine } = fakeEngine({
+            units: [
+                { id: 'u1', path: '/root/h1/u1' },
+                { id: 'u2', path: '/root/h2/u2' },
+            ],
+            rowsByUnit: {
+                u1: [unitRow('d1', 'DEPT_A')],
+                u2: [unitRow('d2', 'DEPT_B')],
+            },
+        })
+        const rows = await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        expect(rows.map((r) => r.code).sort()).toEqual(['DEPT_A', 'DEPT_B'])
+    })
+
+    it('gives a capture unit beneath another one no read of its own', async () => {
+        const { engine, organisationUnitCalls, pathFilters } = fakeEngine({
+            units: [
+                { id: 'u1', path: '/root/u1' },
+                { id: 'u2', path: '/root/u1/u2' },
+                { id: 'u3', path: '/root/other/u3' },
+            ],
+        })
+        await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        expect(organisationUnitCalls().length).toBe(2)
+        expect(pathFilters('u1')).toBe(1)
+        expect(pathFilters('u2')).toBe(0)
+        expect(pathFilters('u3')).toBe(1)
+    })
+
+    it("sends no organisation-unit request without the account's own path filter, and none with withinUserHierarchy", async () => {
+        const { engine, organisationUnitCalls } = fakeEngine({
+            units: [
+                { id: 'u1', path: '/root/h1/u1' },
+                { id: 'u2', path: '/root/h2/u2' },
+            ],
+        })
+        await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        for (const call of organisationUnitCalls()) {
+            const filter = call.params.filter as string[]
+            expect(filter.some((f) => f.startsWith('path:like:'))).toBe(true)
+            expect('withinUserHierarchy' in call.params).toBe(false)
+        }
+    })
+
+    it('pages through every subtree read, not only the first page of each', async () => {
+        const { engine, organisationUnitCalls } = fakeEngine({
+            units: [
+                { id: 'u1', path: '/root/u1' },
+                { id: 'u2', path: '/root/u2' },
+            ],
+            pagesByUnit: {
+                u1: [[unitRow('d1', 'A1')], [unitRow('d2', 'A2')]],
+                u2: [[unitRow('d3', 'B1')]],
+            },
+        })
+        const rows = await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        expect(rows.map((r) => r.code).sort()).toEqual(['A1', 'A2', 'B1'])
+        expect(organisationUnitCalls().length).toBe(3)
+    })
+
+    it('fails the whole load when one subtree read fails, rather than answering with the others', async () => {
+        const { engine } = fakeEngine({
+            units: [
+                { id: 'u1', path: '/root/h1/u1' },
+                { id: 'u2', path: '/root/h2/u2' },
+            ],
+            rowsByUnit: { u1: [unitRow('d1', 'DEPT_A')] },
+            failUnit: 'u2',
+        })
+        await expect(
+            loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        ).rejects.toThrow('read of u2 failed')
     })
 })

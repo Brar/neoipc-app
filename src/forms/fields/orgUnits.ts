@@ -1,5 +1,5 @@
 /**
- * A single org-unit row as fetched by {@link orgUnitsQuery}. Beyond the
+ * A single org-unit row as fetched by {@link loadOrgUnitRows}. Beyond the
  * `code` the pickers select on, each row carries the data the report
  * forms derive facts from:
  *  - `organisationUnitGroups[code]` — group membership (the Partner
@@ -28,32 +28,108 @@ export interface OrgUnitsPage {
     }
 }
 
-// Per-request page size. The picker pages through *every* page and
-// accumulates the results, so this is only the request granularity —
-// not a cap on how many org units are selectable. This replaces the
-// deprecated `paging: false`, which loaded everything in one unbounded
-// request.
+// Per-request page size. The picker pages through *every* page of *every*
+// subtree read and accumulates the results, so this is only the request
+// granularity — not a cap on how many org units are selectable. This
+// replaces the deprecated `paging: false`, which loaded everything in one
+// unbounded request.
 export const PAGE_SIZE = 500
 
 /**
- * One page of the org-unit query for {@link OrganisationUnitMultiSelect},
- * filtered to the org-unit **group** that identifies the role (Country /
- * Hospital / Department), scoped to the current user's data-view subtree
- * (`withinUserHierarchy`). This mirrors neoipcr's metadata query
- * (`organisationUnitGroups.code:eq:NEO_DEPARTMENT` + `withinUserHierarchy`)
- * rather than filtering by hierarchy level, which is not a stable
- * contract — see `dhis2Constants` for the rationale.
+ * One capture unit of the current account, as `/api/me` lists it. The
+ * `path` is the slash-separated chain of UIDs from the root to the unit,
+ * so a unit's `path` contains another unit's UID exactly when that other
+ * unit is the unit itself or one of its ancestors.
  */
-export const orgUnitsQuery = (groupCode: string, page: number) => ({
+export interface CaptureUnit {
+    id: string
+    path: string
+}
+
+/** Fields of `/api/me` the subtree reads are derived from. */
+export const CAPTURE_UNIT_FIELDS = 'organisationUnits[id,path]'
+
+/** The row fields the pickers need (group membership + ancestors). */
+export const ORG_UNIT_ROW_FIELDS =
+    'id,code,displayName,parent[displayName],' +
+    'organisationUnitGroups[code],' +
+    'ancestors[code,organisationUnitGroups[code]]'
+
+/** The row fields the name lookup needs. */
+export const ORG_UNIT_NAME_FIELDS = 'id,code,displayName'
+
+interface QueryEngine {
+    query: (query: unknown) => Promise<unknown>
+}
+
+interface MeResult {
+    me?: { organisationUnits?: CaptureUnit[] }
+}
+
+/**
+ * The current account's own capture units, read from `/api/me`. DHIS2
+ * 2.42 and later apply `withinUserHierarchy=true` as one condition per
+ * capture unit joined with AND (dhis2-core `5dbac13f41`, first in
+ * 2.42.0), which for several capture units matches only org units whose
+ * path holds **every** one of them — nothing at all for capture units in
+ * separate subtrees. The app therefore asks for each capture unit's
+ * subtree itself instead of using that parameter anywhere.
+ */
+const readCaptureUnits = async (
+    engine: QueryEngine
+): Promise<CaptureUnit[]> => {
+    const result = (await engine.query({
+        me: { resource: 'me', params: { fields: CAPTURE_UNIT_FIELDS } },
+    })) as MeResult
+    return result.me?.organisationUnits ?? []
+}
+
+/**
+ * The capture units that need a read of their own: `path:like:<UID>`
+ * already matches the unit **and every descendant** below it (the filter
+ * compares case-sensitively and a path lists eleven-character UIDs
+ * between slashes), so a capture unit beneath another capture unit adds
+ * no org unit the outer read will not return, and needs no read of its
+ * own. Order follows `/api/me`.
+ */
+export const captureUnitsToRead = (units: CaptureUnit[]): CaptureUnit[] =>
+    units.filter(
+        (unit) =>
+            !units.some(
+                (other) =>
+                    other.id !== unit.id &&
+                    (unit.path.includes(`/${other.id}/`) ||
+                        unit.path.endsWith(`/${other.id}`))
+            )
+    )
+
+/**
+ * One page of the org-unit query for one capture unit's subtree: the
+ * org-unit **group** that identifies the role (Country / Hospital /
+ * Department) intersected with `path:like:<UID>`, which restricts the
+ * answer to that capture unit and its descendants. The DHIS2 Web API
+ * joins repeated `filter` parameters with AND —
+ * `WebOptions.getRootJunction()` only returns OR when the caller asks
+ * for it, which no request here does — so the group filter still applies
+ * inside the subtree. This mirrors neoipcr's metadata query
+ * (`organisationUnitGroups.code:eq:NEO_DEPARTMENT`) scoped to the user's
+ * own units — role by group membership, never hierarchy level, which is
+ * not a stable contract (see `dhis2Constants`).
+ */
+export const orgUnitsPageQuery = (
+    groupCode: string,
+    captureUnitId: string,
+    fields: string,
+    page: number
+) => ({
     ous: {
         resource: 'organisationUnits',
         params: {
-            withinUserHierarchy: true,
-            filter: [`organisationUnitGroups.code:eq:${groupCode}`],
-            fields:
-                'id,code,displayName,parent[displayName],' +
-                'organisationUnitGroups[code],' +
-                'ancestors[code,organisationUnitGroups[code]]',
+            filter: [
+                `organisationUnitGroups.code:eq:${groupCode}`,
+                `path:like:${captureUnitId}`,
+            ],
+            fields,
             // Deterministic order so pages don't overlap or skip rows.
             order: 'id:asc',
             pageSize: PAGE_SIZE,
@@ -61,6 +137,44 @@ export const orgUnitsQuery = (groupCode: string, page: number) => ({
         },
     },
 })
+
+/**
+ * Every org unit of group `groupCode` within the current user's
+ * hierarchy, for the pickers and the name lookup alike: read `/api/me`
+ * for the account's capture units, then one paged read per capture unit
+ * that is not beneath another one, and join the answers by UID.
+ *
+ * Every request carries the capture unit's own `path:like:` filter:
+ * **which org units take part in NeoIPC is not every account's business**,
+ * so nothing is ever read instance-wide and filtered afterwards — the
+ * same confidentiality boundary `withinUserHierarchy` was meant to
+ * enforce, restored on the versions where it broke. A failed read of any
+ * one capture unit rejects the whole load (the caller shows the error):
+ * a partial answer must not read as "no departments".
+ */
+export const loadOrgUnitRows = async (
+    engine: QueryEngine,
+    groupCode: string,
+    fields: string
+): Promise<OrgUnitRow[]> => {
+    const captureUnits = captureUnitsToRead(await readCaptureUnits(engine))
+    const rowsById = new Map<string, OrgUnitRow>()
+    for (const unit of captureUnits) {
+        let page = 1
+        let pageCount = 1
+        do {
+            const result = (await engine.query(
+                orgUnitsPageQuery(groupCode, unit.id, fields, page)
+            )) as unknown as OrgUnitsPage
+            for (const row of result.ous.organisationUnits) {
+                rowsById.set(row.id, row)
+            }
+            pageCount = result.ous.pager?.pageCount ?? 1
+            page += 1
+        } while (page <= pageCount)
+    }
+    return [...rowsById.values()]
+}
 
 /**
  * `true` if any of `selectedCodes` resolves to a row that belongs to the
