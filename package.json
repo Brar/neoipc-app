@@ -7,6 +7,7 @@
   "packageManager": "yarn@1.22.22",
   "scripts": {
     "build": "d2-app-scripts build",
+    "postbuild": "node scripts/sort-pot.mjs",
     "start": "d2-app-scripts start",
     "start:dev": "node scripts/start-dev.mjs",
     "pretest": "d2-app-scripts i18n generate",
@@ -39,6 +40,7 @@
     "@types/node": "^25.9.1",
     "@types/react": "^19.2.15",
     "@types/react-dom": "^19.2.3",
+    "gettext-parser": "^10.0.4",
     "styled-jsx": "^4",
     "typescript": "5"
   }

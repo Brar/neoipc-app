@@ -15,6 +15,10 @@ Unreleased until it is versioned.
 - The pull-request checks and the release build run on Node.js 26, supported until 30 April 2029,
   instead of Node.js 20, which reached its end of life on 30 April 2026 and on which current versions
   of the build tools' dependencies no longer install. `.nvmrc` holds the version for both workflows.
+- The `i18n/en.pot` template is committed in a fixed order: the build's postbuild step
+  `scripts/sort-pot.mjs` sorts every entry and drops the extractor's date headers, so the file
+  changes only when a translatable string does, and the pull-request checks fail when the committed
+  template is not what the build wrote.
 
 ### Removed
 
