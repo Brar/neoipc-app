@@ -87,10 +87,41 @@ messages.sort(
 // with one exception the Objects themselves impose: an integer-like msgid
 // ("42") is enumerated before the text keys of its group, whatever order it
 // was written in. The result stays total and idempotent either way.
-const translations = {}
+//
+// Both maps are prototype-less. A `{}` would read a context named
+// `constructor` or `__proto__` as already present through the prototype
+// chain, skip its group, and write the group's messages onto `Object`
+// instead of into the output — those entries then leave the file. gettext
+// carries no restriction on a context name, so one such string in the
+// template is enough to lose messages; a null-prototype map has no chain to
+// read through, and every context is a real key.
+const translations = Object.create(null)
 for (const { context, msgid, entry } of messages) {
-    if (!(context in translations)) translations[context] = {}
+    if (!(context in translations)) translations[context] = Object.create(null)
     translations[context][msgid] = entry
+}
+
+// Every message must stand in the re-nested result once. A lost message
+// would otherwise leave a silent, passing rewrite that drops strings from
+// the template, so a shortfall here stops the build with what went missing.
+const written = Object.values(translations).reduce(
+    (sum, entries) => sum + Object.keys(entries).length,
+    0
+)
+if (written !== messages.length) {
+    const missing = messages
+        .filter(
+            ({ context, msgid }) =>
+                !Object.prototype.hasOwnProperty.call(
+                    translations[context],
+                    msgid
+                )
+        )
+        .map(({ context, msgid }) => `${JSON.stringify(context)}${msgid}`)
+        .join(', ')
+    throw new Error(
+        `sort dropped ${messages.length - written} of ${messages.length} messages (${missing})`
+    )
 }
 
 // Replace the messages in place — the header and charset carry over

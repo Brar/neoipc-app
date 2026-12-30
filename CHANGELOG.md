@@ -42,7 +42,8 @@ Unreleased until it is versioned.
   the list came back empty is no longer sent with the request.
 - The `yarn i18n:extract` script: its extraction wrote the template without the app manifest's
   strings — the app title, its description, and the command-palette shortcuts — which only the
-  build's extraction carries. `yarn build` is the template's only writer.
+  build's extraction carries. `yarn build` is the only writer of the template as it is committed;
+  `yarn start` and `yarn test` rewrite it unsorted, and a template in that state is never committed.
 
 ### Fixed
 
