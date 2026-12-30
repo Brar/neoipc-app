@@ -22,6 +22,11 @@ Unreleased until it is versioned.
 - The report forms' department picker recognises test departments by asking for their ids — the
   organisation units the `IsTestunit` attribute marks — and reads no attribute value. The exclusion
   itself is unchanged: a test department is offered only while "Include test data" is on.
+- The department picker accounts for every departure from the selection it was given: it says so when
+  a selected department is left out because it holds test data or is no longer available, it names the
+  account's missing organisation-unit assignment where the account holds no organisation unit at all,
+  and on the Validation and Reference Report forms it adds that an empty selection makes the report
+  cover all departments.
 
 ### Removed
 
@@ -55,6 +60,13 @@ Unreleased until it is versioned.
   90-second test timeout cut that wait short, and a Partner Report PDF, which the reporting service takes
   over a minute to render in CI, failed its test while it was still rendering. The rest of a test keeps
   the 90 seconds, and in CI the whole suite stops after an hour.
+- A department row carrying no `code` at all — DHIS2 leaves the field out entirely where a unit has
+  none — is counted with the other codeless rows instead of passing the picker's guard: it is announced
+  as missing a code, stays unoffered, and can no longer reach a form as an undefined selection.
+- The organisation-unit reads are scoped to the account's own capture units even where the account data
+  hands over a capture unit without a usable id: no read goes out for such a unit, where a subtree
+  filter with nothing behind it would have matched the whole instance, and the department picker reads
+  that as the account holding no organisation unit.
 
 ## [0.3.0-alpha] - 2026-10-09
 

@@ -312,8 +312,18 @@ msgstr ""
 "No dataset matched your cohort and country exactly; the closest available "
 "was chosen. Switch to manual selection to override."
 
+msgid "No department is selected now, so the report covers all of them."
+msgstr "No department is selected now, so the report covers all of them."
+
 msgid "No items."
 msgstr "No items."
+
+msgid "No longer selected, because no longer available: {{departments}}"
+msgstr "No longer selected, because no longer available: {{departments}}"
+
+msgid "No longer selected, because test data are not included: {{departments}}"
+msgstr ""
+"No longer selected, because test data are not included: {{departments}}"
 
 msgid "No match"
 msgstr "No match"
@@ -586,6 +596,13 @@ msgstr "You do not have permission to perform this action."
 
 msgid "Your DHIS2 session has ended. Reload the page to sign in again."
 msgstr "Your DHIS2 session has ended. Reload the page to sign in again."
+
+msgid ""
+"Your account has no organisation unit assigned, so there is nothing to "
+"choose from. Please ask the NeoIPC support to assign one."
+msgstr ""
+"Your account has no organisation unit assigned, so there is nothing to "
+"choose from. Please ask the NeoIPC support to assign one."
 
 msgid "all patients"
 msgstr "all patients"

@@ -21,7 +21,12 @@ import {
  */
 export interface OrgUnitRow {
     id: string
-    code: string | null
+    /**
+     * DHIS2 leaves the key out of the answer where the unit has no code, so
+     * the value is `null`, an empty string, or the key missing altogether —
+     * all three mean "no code", and every reader tests all three.
+     */
+    code?: string | null
     displayName: string
     parent?: { displayName: string }
     organisationUnitGroups?: { code: string | null }[]
@@ -101,11 +106,14 @@ const readCaptureUnits = async (
  * compares case-sensitively and a path lists eleven-character UIDs
  * between slashes), so a capture unit beneath another capture unit adds
  * no org unit the outer read will not return, and needs no read of its
- * own. Order follows `/api/me`.
+ * own. A unit whose id is missing or blank gets nothing either: with
+ * nothing behind it, `path:like:` is an unfiltered read over the whole
+ * instance. Order follows `/api/me`.
  */
 export const captureUnitsToRead = (units: CaptureUnit[]): CaptureUnit[] =>
     units.filter(
         (unit) =>
+            !!unit.id &&
             !units.some(
                 (other) =>
                     other.id !== unit.id &&
@@ -210,6 +218,19 @@ interface MarkedOrgUnitsPage {
     }
 }
 
+/** What one {@link loadOrgUnitRows} call answers. */
+export interface OrgUnitLoad {
+    /** The joined rows of every subtree read. */
+    rows: OrgUnitRow[]
+    /**
+     * How many capture units the load read. Zero rows with a read of none
+     * is an account with no organisation unit assigned — distinct from
+     * capture units whose subtrees hold nothing of the group; the picker
+     * says the first in its status region and stays silent for the second.
+     */
+    captureUnitsRead: number
+}
+
 /**
  * Every org unit of group `groupCode` within the current user's
  * hierarchy, for the pickers and the name lookup alike: read `/api/me`
@@ -237,7 +258,7 @@ export const loadOrgUnitRows = async (
     groupCode: string,
     fields: string,
     fetchTestUnitMarks = false
-): Promise<OrgUnitRow[]> => {
+): Promise<OrgUnitLoad> => {
     const captureUnits = captureUnitsToRead(await readCaptureUnits(engine))
     const rowsById = new Map<string, OrgUnitRow>()
     for (const unit of captureUnits) {
@@ -284,7 +305,10 @@ export const loadOrgUnitRows = async (
         }
     }
 
-    return [...rowsById.values()]
+    return {
+        rows: [...rowsById.values()],
+        captureUnitsRead: captureUnits.length,
+    }
 }
 
 /**
@@ -302,7 +326,7 @@ export const anySelectedInGroup = (
     const selected = new Set(selectedCodes)
     return rows.some(
         (row) =>
-            row.code !== null &&
+            !!row.code &&
             selected.has(row.code) &&
             (row.organisationUnitGroups ?? []).some(
                 (group) => group.code === groupCode
@@ -326,7 +350,7 @@ export const ancestorCountryCodesForSelection = (
     const selected = new Set(selectedCodes)
     const countries = new Set<string>()
     for (const row of rows) {
-        if (row.code === null || !selected.has(row.code)) continue
+        if (!row.code || !selected.has(row.code)) continue
         for (const ancestor of row.ancestors ?? []) {
             const isCountry = (ancestor.organisationUnitGroups ?? []).some(
                 (group) => group.code === countryGroupCode
@@ -358,7 +382,9 @@ export const pickableCodeSet = (
     const excludeTestUnits = excluded.has(TEST_UNITS_GROUP_CODE)
     const codes = new Set<string>()
     for (const row of rows) {
-        if (row.code === null || row.code === '') continue
+        // A missing, null, or empty code all mean the unit cannot travel on
+        // the wire.
+        if (!row.code) continue
         const inExcludedGroup = (row.organisationUnitGroups ?? []).some(
             (group) => group.code !== null && excluded.has(group.code)
         )

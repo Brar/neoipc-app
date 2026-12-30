@@ -66,12 +66,12 @@ const subtreeEngine = ({
                 .params
             const filter = params.filter as string[]
             const like = filter.find((f) => f.startsWith('path:like:'))
-            if (like === undefined) {
+            const unitId = like?.slice('path:like:'.length) ?? ''
+            if (unitId === '') {
                 throw new Error(
-                    `marked-ids read sent without a path:like filter: ${JSON.stringify(filter)}`
+                    `marked-ids read sent without a whole identifier behind path:like: ${JSON.stringify(filter)}`
                 )
             }
-            const unitId = like.slice('path:like:'.length)
             const ids = markedByUnit[unitId] ?? []
             return {
                 marked: {
@@ -82,14 +82,28 @@ const subtreeEngine = ({
         }
         const params = (q.ous as { params: Record<string, unknown> }).params
         const filter = params.filter as string[]
-        const like = filter.find((f) => f.startsWith('path:like:'))
-        if (like === undefined) {
+        if (
+            !filter.some((f) =>
+                /^organisationUnitGroups\.code:eq:[^,]+$/.test(f)
+            )
+        ) {
             throw new Error(
-                `subtree read sent without a path:like filter: ${JSON.stringify(filter)}`
+                `row read sent without a group filter: ${JSON.stringify(filter)}`
             )
         }
-        filters.push(like)
-        const unitId = like.slice('path:like:'.length)
+        if (typeof params.fields !== 'string' || params.fields === '') {
+            throw new Error(
+                `row read sent without requested fields: ${JSON.stringify(params)}`
+            )
+        }
+        const like = filter.find((f) => f.startsWith('path:like:'))
+        const unitId = like?.slice('path:like:'.length) ?? ''
+        if (unitId === '') {
+            throw new Error(
+                `subtree read sent without a whole identifier behind path:like: ${JSON.stringify(filter)}`
+            )
+        }
+        filters.push(like as string)
         if (unitId === failUnit) {
             throw new Error(`read of ${unitId} failed`)
         }
@@ -136,6 +150,7 @@ describe('OrganisationUnitMultiSelect', () => {
             selectedCodes: string[]
             excludeGroupCodes: string[]
             onChange: (codes: string[]) => void
+            emptyMeansAll: boolean
         }> = {}
     ): void => {
         act(() =>
@@ -146,6 +161,7 @@ describe('OrganisationUnitMultiSelect', () => {
                     groupCode="NEO_DEPARTMENT"
                     selectedCodes={overrides.selectedCodes ?? []}
                     excludeGroupCodes={overrides.excludeGroupCodes}
+                    emptyMeansAll={overrides.emptyMeansAll ?? false}
                     onChange={overrides.onChange ?? jest.fn()}
                     onRowsLoaded={onRowsLoaded}
                 />
@@ -216,6 +232,9 @@ describe('OrganisationUnitMultiSelect', () => {
                     row('o1', 'DEPT_A', 'Internal Medicine'),
                     row('o2', null, 'Un-coded ward'),
                     row('o3', '', 'Codeless ward'),
+                    // DHIS2 leaves the key out entirely where a unit carries
+                    // no code; the notice must count this row too.
+                    { id: 'o4', displayName: 'Keyless ward' },
                 ],
             },
         })
@@ -231,7 +250,7 @@ describe('OrganisationUnitMultiSelect', () => {
         expect(region.textContent).toContain(
             'organisation unit(s) missing a code'
         )
-        expect(region.textContent).toContain('2')
+        expect(region.textContent).toContain('3')
         // The coded unit stays pickable beside the notice.
         expect(
             host.querySelector('[data-test="departmentFilter"]')
@@ -357,5 +376,246 @@ describe('OrganisationUnitMultiSelect', () => {
         await settle()
         expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
         expect(markedReads()).toBe(2)
+    })
+
+    // An account that holds no organisation unit at all must hear that its
+    // account has none assigned; an empty list alone reads like a hospital
+    // without departments.
+    it('says the account has no organisation unit assigned where /api/me lists none', async () => {
+        const { query: subtreeQuery } = subtreeEngine({ units: [] })
+        installEngine(subtreeQuery)
+        render()
+
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            'Your account has no organisation unit assigned'
+        )
+    })
+
+    // The same announcement must not stand where the account does have
+    // capture units and their subtrees are simply empty: there the reads
+    // happened, and the account's assignment is not the reason.
+    it("does not blame the account's assignment where capture units were read and answered empty", async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+        })
+        installEngine(subtreeQuery)
+        render()
+
+        await settle()
+
+        expect(regionOf('status').textContent).not.toContain(
+            'Your account has no organisation unit assigned'
+        )
+    })
+
+    it('names the test department it left out of the selection and what an empty selection now covers', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+        render({
+            selectedCodes: ['DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+            emptyMeansAll: true,
+        })
+
+        await settle()
+        expect(onChange).toHaveBeenCalledWith([])
+
+        // The form applied the emptied selection; the notice for what left it
+        // stands, and on these pickers an empty selection covers everything.
+        render({
+            selectedCodes: [],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+            emptyMeansAll: true,
+        })
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+        expect(regionOf('status').textContent).toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+
+        // The Partner picker refuses an empty selection, so its picker never
+        // promises that one covers everything.
+        render({
+            selectedCodes: [],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).not.toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+    })
+
+    // On a picker whose form takes an empty choice for every department, the
+    // follow-up stands whenever the choice is empty — an initial empty
+    // choice included.
+    it('says an empty choice covers all departments on a picker that takes empty for all', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('d2', 'DEPT_B', 'Neonatology'),
+                ],
+            },
+        })
+        installEngine(subtreeQuery)
+        render({ emptyMeansAll: true })
+
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+        expect(regionOf('status').textContent).not.toContain(
+            'No longer selected, because'
+        )
+
+        render({})
+        await settle()
+        expect(regionOf('status').textContent).not.toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+    })
+
+    // A department name is metadata text and may hold characters i18next
+    // would otherwise escape or re-read; the notice must show it as written.
+    it('renders a dropped department name as written', async () => {
+        const name = 'R&D Ward $t(nested)/ICU'
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+            rowsByUnit: {
+                u1: [row('t1', 'DEPT_T', name)],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        render({
+            selectedCodes: ['DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+        })
+
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            `No longer selected, because test data are not included: ${name}`
+        )
+    })
+
+    it('names the department that left the selection for no longer being available', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+            rowsByUnit: { u1: [row('d1', 'DEPT_A', 'Internal Medicine')] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+        render({ selectedCodes: ['GONE'], onChange })
+
+        await settle()
+        expect(onChange).toHaveBeenCalledWith([])
+
+        render({ selectedCodes: [], onChange })
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+    })
+
+    // A superseded load keeps running until it answers; its rows belong to an
+    // exclusion the user has already changed and must never land behind the
+    // newer ones.
+    it('discards the rows of a load that was superseded while it was in flight', async () => {
+        const units = [{ id: 'u1', path: '/root/u1' }]
+        let holdFirst: (rows: OrgUnitRow[]) => void = () => {
+            throw new Error('the first subtree read never left')
+        }
+        let firstRead = true
+        const raceQuery = jest.fn(async (q: Record<string, unknown>) => {
+            if ('me' in q) {
+                return { me: { organisationUnits: units } }
+            }
+            if ('attr' in q) {
+                return { attr: { attributes: [] } }
+            }
+            const params = (q.ous as { params: Record<string, unknown> })
+                .params
+            const filter = params.filter as string[]
+            if (
+                !filter.some((f) =>
+                    /^organisationUnitGroups\.code:eq:[^,]+$/.test(f)
+                )
+            ) {
+                throw new Error(
+                    `row read sent without a group filter: ${JSON.stringify(filter)}`
+                )
+            }
+            if (typeof params.fields !== 'string' || params.fields === '') {
+                throw new Error(
+                    `row read sent without requested fields: ${JSON.stringify(params)}`
+                )
+            }
+            const like = filter.find((f) => f.startsWith('path:like:'))
+            const unitId = like?.slice('path:like:'.length) ?? ''
+            if (unitId === '') {
+                throw new Error(
+                    `subtree read sent without a whole identifier behind path:like: ${JSON.stringify(filter)}`
+                )
+            }
+            if (firstRead) {
+                firstRead = false
+                return new Promise((resolve) => {
+                    holdFirst = (held) =>
+                        resolve({
+                            ous: {
+                                pager: { page: 1, pageCount: 1 },
+                                organisationUnits: held,
+                            },
+                        })
+                })
+            }
+            return {
+                ous: {
+                    pager: { page: 1, pageCount: 1 },
+                    organisationUnits: [row('d2', 'DEPT_B', 'Neonatology')],
+                },
+            }
+        })
+        installEngine(raceQuery)
+
+        render()
+        await flush()
+        await flush()
+
+        // Restart the load while the first subtree read is still in flight.
+        render({ excludeGroupCodes: ['TEST_UNITS'] })
+        await settle()
+
+        // The first read answers, after the second load has landed.
+        holdFirst([row('d1', 'DEPT_A', 'Internal Medicine')])
+        await settle()
+
+        expect(onRowsLoaded).toHaveBeenCalledTimes(1)
+        const loaded = onRowsLoaded.mock.calls[0][0] as OrgUnitRow[]
+        expect(loaded.map((r) => r.code)).toEqual(['DEPT_B'])
     })
 })

@@ -197,6 +197,7 @@ const ValidationReportForm: FC<ValidationReportFormProps> = ({
                     selectedCodes={values.departmentFilter}
                     onChange={setField('departmentFilter')}
                     onRowsLoaded={setDeptRows}
+                    emptyMeansAll
                     helpText={i18n.t(
                         'Leave empty to validate every department you can see.'
                     )}

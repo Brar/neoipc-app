@@ -80,6 +80,24 @@ interface OrganisationUnitMultiSelectProps {
      * language.
      */
     singleLabel?: string
+    /**
+     * The form takes an empty selection for **every** unit of the group,
+     * so a selection that empties itself must be said out loud. The
+     * Validation and Reference Report forms set this on their department
+     * picker; the Partner Report's form refuses an empty selection and
+     * does not.
+     */
+    emptyMeansAll?: boolean
+}
+
+/**
+ * Departments a reconciliation just removed from the selection, by the
+ * reason they left, named for the status region: `testUnit` where the
+ * exclusion of test units is why, `unavailable` for any other reason.
+ */
+interface DroppedNotice {
+    testUnit: string[]
+    unavailable: string[]
 }
 
 /**
@@ -116,10 +134,13 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     validationText,
     collapseWhenSingle = false,
     singleLabel,
+    emptyMeansAll = false,
 }) => {
     const engine = useDataEngine()
     const [rows, setRows] = useState<OrgUnitRow[] | null>(null)
     const [error, setError] = useState<Error | null>(null)
+    const [captureUnitsRead, setCaptureUnitsRead] = useState(0)
+    const [dropped, setDropped] = useState<DroppedNotice | null>(null)
 
     // The only consumer of the test-department marks is this picker's own
     // exclusion of TEST_UNITS, so the marks are asked for exactly while that
@@ -145,12 +166,15 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         let cancelled = false
         setRows(null)
         setError(null)
+        setCaptureUnitsRead(0)
+        setDropped(null)
 
         loadOrgUnitRows(engine, groupCode, ORG_UNIT_ROW_FIELDS, fetchTestUnitMarks)
-            .then((all) => {
+            .then((load) => {
                 if (!cancelled) {
-                    setRows(all)
-                    onRowsLoadedRef.current?.(all)
+                    setRows(load.rows)
+                    setCaptureUnitsRead(load.captureUnitsRead)
+                    onRowsLoadedRef.current?.(load.rows)
                 }
             })
             .catch((err: unknown) => {
@@ -191,6 +215,35 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
             desired.length !== selectedCodes.length ||
             desired.some((code, i) => code !== selectedCodes[i])
         if (changed) {
+            // A code the reconciliation removed left the selection under
+            // the user's eyes; name it in the status region, and name the
+            // reason — the test-unit exclusion or plain unavailability.
+            const droppedCodes = selectedCodes.filter(
+                (code) => !desired.includes(code)
+            )
+            if (droppedCodes.length > 0) {
+                const excludeTestUnits = (excludeGroupCodes ?? []).includes(
+                    TEST_UNITS_GROUP_CODE
+                )
+                const testUnit: string[] = []
+                const unavailable: string[] = []
+                for (const code of droppedCodes) {
+                    const row = (rows ?? []).find((r) => r.code === code)
+                    const isTestUnit =
+                        excludeTestUnits &&
+                        (row?.testUnitMarked === true ||
+                            (row?.organisationUnitGroups ?? []).some(
+                                (group) =>
+                                    group.code === TEST_UNITS_GROUP_CODE
+                            ))
+                    ;(isTestUnit ? testUnit : unavailable).push(
+                        row?.displayName ?? code
+                    )
+                }
+                setDropped({ testUnit, unavailable })
+            } else {
+                setDropped(null)
+            }
             onChangeRef.current(desired)
         }
         // excludeGroupCodes is captured via excludeKey to avoid array-identity churn.
@@ -199,14 +252,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
 
     const loading = rows === null
     const loadedRows = rows ?? []
-    const rowsWithoutCode = loadedRows.filter(
-        (row) => row.code === null || row.code === ''
-    )
+    const rowsWithoutCode = loadedRows.filter((row) => !row.code)
     const pickableCodes = pickableCodeSet(loadedRows, excludeGroupCodes ?? [])
     const options = loadedRows
         .filter(
             (row): row is OrgUnitRow & { code: string } =>
-                row.code !== null && pickableCodes.has(row.code)
+                !!row.code && pickableCodes.has(row.code)
         )
         .map((row) => ({
             value: row.code,
@@ -242,6 +293,71 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                             'These org units cannot be picked because they have no `code` set in DHIS2 metadata. Ask the NeoIPC metadata maintainers to add a code so they can be included in reports.'
                         )}
                     </NoticeBox>
+                )}
+                {loading || error !== null ? null : (
+                    <>
+                        {rows.length === 0 && captureUnitsRead === 0 && (
+                            <NoticeBox>
+                                {i18n.t(
+                                    'Your account has no organisation unit assigned, so there is nothing to choose from. Please ask the NeoIPC support to assign one.'
+                                )}
+                            </NoticeBox>
+                        )}
+                        {dropped !== null && dropped.testUnit.length > 0 && (
+                            <NoticeBox>
+                                {i18n.t(
+                                    'No longer selected, because test data are not included: {{departments}}',
+                                    // Names are metadata text: i18next would
+                                    // escape `&` and `/` to HTML entities and
+                                    // expand a nesting sequence in a name
+                                    // again. `nsSeparator: false` serves the
+                                    // build's string extractor, which else
+                                    // reads the text up to the colon as a
+                                    // namespace and drops the string; the
+                                    // runtime instance has separators off.
+                                    {
+                                        departments: dropped.testUnit.join(
+                                            ', '
+                                        ),
+                                        interpolation: { escapeValue: false },
+                                        nest: false,
+                                        // @ts-expect-error the option's type
+                                        // declares a string; the extractor
+                                        // needs the literal false.
+                                        nsSeparator: false,
+                                    }
+                                )}
+                            </NoticeBox>
+                        )}
+                        {dropped !== null &&
+                            dropped.unavailable.length > 0 && (
+                                <NoticeBox>
+                                    {i18n.t(
+                                        'No longer selected, because no longer available: {{departments}}',
+                                        {
+                                            departments:
+                                                dropped.unavailable.join(', '),
+                                            interpolation: {
+                                                escapeValue: false,
+                                            },
+                                            nest: false,
+                                            // @ts-expect-error the option's
+                                            // type declares a string; the
+                                            // extractor needs false as it is
+                                            // written.
+                                            nsSeparator: false,
+                                        }
+                                    )}
+                                </NoticeBox>
+                            )}
+                        {emptyMeansAll && selectedCodes.length === 0 && (
+                                <NoticeBox>
+                                    {i18n.t(
+                                        'No department is selected now, so the report covers all of them.'
+                                    )}
+                                </NoticeBox>
+                            )}
+                    </>
                 )}
             </LiveRegion>
             <LiveRegion role="alert">
@@ -298,7 +414,9 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                         selected={selectedCodes.filter((code) =>
                             pickableCodes.has(code)
                         )}
-                        onChange={({ selected }) => onChange(selected)}
+                        onChange={({ selected }) => {
+                            onChange(selected)
+                        }}
                     >
                         {options.map((option) => (
                             <MultiSelectOption

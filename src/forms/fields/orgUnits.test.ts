@@ -75,6 +75,20 @@ describe('captureUnitsToRead', () => {
             other,
         ])
     })
+
+    // `path:like:` with nothing behind it is an unfiltered read over the
+    // whole instance, so a capture unit whose id DHIS2 left out gets no
+    // read of its own.
+    it('gives a capture unit with a blank id no read of its own', () => {
+        const blank = { id: '', path: '/QWERTYUI111' }
+        expect(captureUnitsToRead([blank])).toEqual([])
+    })
+
+    it('keeps real capture units and drops the blank one beside them', () => {
+        const hospital = { id: 'QWERTYUI111', path: '/QWERTYUI111' }
+        const blank = { id: '', path: '/ABCDEFGH123' }
+        expect(captureUnitsToRead([hospital, blank])).toEqual([hospital])
+    })
 })
 
 describe('anySelectedInGroup', () => {
@@ -91,6 +105,22 @@ describe('anySelectedInGroup', () => {
     })
     it('is false for a selection of codes not present in the rows', () => {
         expect(anySelectedInGroup(rows, ['X9'], ELIGIBLE)).toBe(false)
+    })
+    // A row whose `code` key is missing has an `undefined` code; matched by
+    // coercion it would answer for the string 'undefined' as if a real unit
+    // of that code were selected.
+    it('is false for the string undefined against a row whose code key is missing', () => {
+        const withKeyless = [
+            ...rows,
+            {
+                id: 'x9KdLpQrZt1',
+                displayName: 'No code key',
+                organisationUnitGroups: [{ code: ELIGIBLE }],
+            },
+        ]
+        expect(anySelectedInGroup(withKeyless, ['undefined'], ELIGIBLE)).toBe(
+            false
+        )
     })
     it('is false on an empty selection', () => {
         expect(anySelectedInGroup(rows, [], ELIGIBLE)).toBe(false)
@@ -130,6 +160,19 @@ describe('ancestorCountryCodesForSelection', () => {
             []
         )
     })
+
+    it('ignores a selected row whose code key is missing', () => {
+        const rows = [
+            {
+                id: 'x9KdLpQrZt1',
+                displayName: 'No code key',
+                ancestors: [{ code: 'C1', organisationUnitGroups: [{ code: COUNTRY }] }],
+            },
+        ]
+        expect(ancestorCountryCodesForSelection(rows, ['undefined'], COUNTRY)).toEqual(
+            []
+        )
+    })
 })
 
 describe('pickableCodeSet', () => {
@@ -151,6 +194,26 @@ describe('pickableCodeSet', () => {
     it('keeps every coded row when no groups are excluded', () => {
         const rows = [row('D1', ['TEST_UNITS']), row('D2', [])]
         expect([...pickableCodeSet(rows, [])].sort()).toEqual(['D1', 'D2'])
+    })
+
+    // DHIS2 omits the `code` key entirely where a unit carries none, and an
+    // undefined code is no guard material: it must never stand in the set.
+    it('drops a row that carries no code key at all', () => {
+        const rows = [{ id: 'x9KdLpQrZt1', displayName: 'No code key' }]
+        expect(pickableCodeSet(rows, []).size).toBe(0)
+    })
+
+    it('drops a row without a code key beside an excluded group exclusion', () => {
+        const rows = [
+            row('D1', ['NEO_DEPARTMENT']),
+            row('T1', ['NEO_DEPARTMENT', 'TEST_UNITS']),
+            {
+                id: 'x9KdLpQrZt1',
+                displayName: 'No code key',
+                organisationUnitGroups: [{ code: 'NEO_DEPARTMENT' }],
+            },
+        ]
+        expect([...pickableCodeSet(rows, ['TEST_UNITS'])]).toEqual(['D1'])
     })
 })
 
@@ -265,6 +328,13 @@ describe('desiredSelection', () => {
             const rows = [row('D1', ['NEO_DEPARTMENT']), row('T1', ['NEO_DEPARTMENT', TEST])]
             expect(desiredSelection(rows, [TEST], ['T1'], true)).toEqual(['D1'])
         })
+        it('never collapses onto a row that carries no code key', () => {
+            // The picker's only row is codeless, so nothing is pickable and
+            // nothing may be selected; a collapse that handed out the row's
+            // undefined code would put `undefined` into the form's value.
+            const rows = [{ id: 'x9KdLpQrZt1', displayName: 'No code key' }]
+            expect(desiredSelection(rows, [], [], true)).toEqual([])
+        })
     })
 
     // The corner case the collapse was designed around: an admin whose scope is
@@ -309,6 +379,8 @@ interface CaptureUnit {
 interface FakeReads {
     // The account's capture units, as /api/me lists them.
     units: CaptureUnit[]
+    // Answer /api/me without the `organisationUnits` key at all.
+    meWithoutUnitsKey?: boolean
     // The rows each subtree read answers with, by capture unit id.
     rowsByUnit?: Record<string, OrgUnitRow[]>
     // Pages per subtree read, for a read that spans more than one page.
@@ -338,6 +410,7 @@ interface FakeEngine {
 
 const fakeEngine = ({
     units,
+    meWithoutUnitsKey,
     rowsByUnit = {},
     pagesByUnit = {},
     failUnit,
@@ -351,14 +424,17 @@ const fakeEngine = ({
     const markedQueries: { marked?: { params: Record<string, unknown> } }[] = []
     const subtreeUnitId = (filter: string[]): string => {
         const like = filter.find((f) => f.startsWith('path:like:'))
-        if (like === undefined) {
-            throw new Error(`subtree read sent without a path:like filter: ${JSON.stringify(filter)}`)
+        const unitId = like?.slice('path:like:'.length) ?? ''
+        if (unitId === '') {
+            throw new Error(
+                `subtree read sent without a whole identifier behind path:like: ${JSON.stringify(filter)}`
+            )
         }
-        return like.slice('path:like:'.length)
+        return unitId
     }
     const query = jest.fn(async (q: Record<string, unknown>) => {
         if ('me' in q) {
-            return { me: { organisationUnits: units } }
+            return meWithoutUnitsKey ? { me: {} } : { me: { organisationUnits: units } }
         }
         if ('attr' in q) {
             const params = (q as { attr: { params: Record<string, unknown> } }).attr.params
@@ -386,7 +462,25 @@ const fakeEngine = ({
         }
         const params = (q as { ous: { params: Record<string, unknown> } }).ous.params
         queries.push({ ous: { params } })
-        const unitId = subtreeUnitId(params.filter as string[])
+        const filter = params.filter as string[]
+        // A row read answers only what it was asked for: the role's org-unit
+        // group and a subtree, never the whole instance, and only the
+        // requested fields.
+        if (
+            !filter.some((f) =>
+                /^organisationUnitGroups\.code:eq:[^,]+$/.test(f)
+            )
+        ) {
+            throw new Error(
+                `row read sent without a group filter: ${JSON.stringify(filter)}`
+            )
+        }
+        if (typeof params.fields !== 'string' || params.fields === '') {
+            throw new Error(
+                `row read sent without requested fields: ${JSON.stringify(params)}`
+            )
+        }
+        const unitId = subtreeUnitId(filter)
         if (unitId === failUnit) {
             throw new Error(`read of ${unitId} failed`)
         }
@@ -446,8 +540,9 @@ describe('loadOrgUnitRows', () => {
                 u2: [unitRow('d2', 'DEPT_B')],
             },
         })
-        const rows = await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        const { rows, captureUnitsRead } = await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
         expect(rows.map((r) => r.code).sort()).toEqual(['DEPT_A', 'DEPT_B'])
+        expect(captureUnitsRead).toBe(2)
     })
 
     it('gives a capture unit beneath another one no read of its own', async () => {
@@ -475,7 +570,9 @@ describe('loadOrgUnitRows', () => {
         await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
         for (const call of organisationUnitCalls()) {
             const filter = call.params.filter as string[]
-            expect(filter.some((f) => f.startsWith('path:like:'))).toBe(true)
+            expect(
+                filter.some((f) => f === 'path:like:u1' || f === 'path:like:u2')
+            ).toBe(true)
             expect('withinUserHierarchy' in call.params).toBe(false)
         }
     })
@@ -491,7 +588,7 @@ describe('loadOrgUnitRows', () => {
                 u2: [[unitRow('d3', 'B1')]],
             },
         })
-        const rows = await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+        const { rows } = await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
         expect(rows.map((r) => r.code).sort()).toEqual(['A1', 'A2', 'B1'])
         expect(organisationUnitCalls().length).toBe(3)
     })
@@ -508,6 +605,61 @@ describe('loadOrgUnitRows', () => {
         await expect(
             loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
         ).rejects.toThrow('read of u2 failed')
+    })
+
+    it('answers no rows and no reads for an account with no organisation unit assigned', async () => {
+        const { engine, organisationUnitCalls } = fakeEngine({ units: [] })
+        const { rows, captureUnitsRead } = await loadOrgUnitRows(
+            engine as never, 'NEO_DEPARTMENT', FIELDS
+        )
+        expect(rows).toEqual([])
+        expect(captureUnitsRead).toBe(0)
+        expect(organisationUnitCalls().length).toBe(0)
+    })
+
+    it('answers no rows and no reads when /api/me omits the organisationUnits key', async () => {
+        const { engine, organisationUnitCalls } = fakeEngine({
+            units: [],
+            meWithoutUnitsKey: true,
+        })
+        const { rows, captureUnitsRead } = await loadOrgUnitRows(
+            engine as never, 'NEO_DEPARTMENT', FIELDS
+        )
+        expect(rows).toEqual([])
+        expect(captureUnitsRead).toBe(0)
+        expect(organisationUnitCalls().length).toBe(0)
+    })
+
+    // `path:like:` with nothing behind it matches every unit of the instance,
+    // so a capture unit whose id DHIS2 left blank gets no read at all — and
+    // the count says so, which is what lets the picker name the account's
+    // missing assignment instead of showing a silent empty list.
+    it('reads nothing for a capture unit whose id is blank, and counts no read', async () => {
+        const { engine, organisationUnitCalls } = fakeEngine({
+            units: [{ id: '', path: '/root/unnameable' }],
+        })
+        const { rows, captureUnitsRead } = await loadOrgUnitRows(
+            engine as never, 'NEO_DEPARTMENT', FIELDS
+        )
+        expect(organisationUnitCalls().length).toBe(0)
+        expect(rows).toEqual([])
+        expect(captureUnitsRead).toBe(0)
+    })
+
+    it('keeps the reads of the capture units that do have ids beside a blank one', async () => {
+        const { engine, organisationUnitCalls } = fakeEngine({
+            units: [
+                { id: '', path: '/root/unnameable' },
+                { id: 'u1', path: '/root/u1' },
+            ],
+            rowsByUnit: { u1: [unitRow('d1', 'DEPT_A')] },
+        })
+        const { rows, captureUnitsRead } = await loadOrgUnitRows(
+            engine as never, 'NEO_DEPARTMENT', FIELDS
+        )
+        expect(organisationUnitCalls().length).toBe(1)
+        expect(rows.map((r) => r.code)).toEqual(['DEPT_A'])
+        expect(captureUnitsRead).toBe(1)
     })
 
     describe('the test-department lookup', () => {
@@ -547,7 +699,11 @@ describe('loadOrgUnitRows', () => {
             for (const call of calls) {
                 const filter = call.params.filter as string[]
                 expect(filter).toContain('attr1:eq:true')
-                expect(filter.some((f) => f.startsWith('path:like:'))).toBe(true)
+                expect(
+                    filter.some(
+                        (f) => f === 'path:like:u1' || f === 'path:like:u2'
+                    )
+                ).toBe(true)
                 expect(call.params.fields).toBe('id')
             }
         })
@@ -564,7 +720,7 @@ describe('loadOrgUnitRows', () => {
                 },
                 markedByUnit: { u1: ['t1'] },
             })
-            const rows = await loadOrgUnitRows(
+            const { rows } = await loadOrgUnitRows(
                 engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
             )
             const pickable = pickableCodeSet(rows, ['TEST_UNITS'])
@@ -578,7 +734,7 @@ describe('loadOrgUnitRows', () => {
                 attributeId: null,
                 rowsByUnit: { u1: [{ id: 't1', code: 'DEPT_T', displayName: 'T' }] },
             })
-            const rows = await loadOrgUnitRows(
+            const { rows } = await loadOrgUnitRows(
                 engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
             )
             expect(markedCalls().length).toBe(0)

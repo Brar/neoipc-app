@@ -32,10 +32,10 @@ export const useOrgUnitNames = (groupCode: string): Record<string, string> => {
         let cancelled = false
 
         loadOrgUnitRows(engine, groupCode, ORG_UNIT_NAME_FIELDS)
-            .then((rows) => {
+            .then((load) => {
                 if (cancelled) return
                 const map: Record<string, string> = {}
-                for (const row of rows) {
+                for (const row of load.rows) {
                     if (row.code) map[row.code] = row.displayName
                 }
                 setNames(map)

@@ -40,14 +40,28 @@ const subtreeEngine = ({
         }
         const params = (q.ous as { params: Record<string, unknown> }).params
         const filter = params.filter as string[]
-        const like = filter.find((f) => f.startsWith('path:like:'))
-        if (like === undefined) {
+        if (
+            !filter.some((f) =>
+                /^organisationUnitGroups\.code:eq:[^,]+$/.test(f)
+            )
+        ) {
             throw new Error(
-                `subtree read sent without a path:like filter: ${JSON.stringify(filter)}`
+                `row read sent without a group filter: ${JSON.stringify(filter)}`
             )
         }
-        filters.push(like)
-        const unitId = like.slice('path:like:'.length)
+        if (typeof params.fields !== 'string' || params.fields === '') {
+            throw new Error(
+                `row read sent without requested fields: ${JSON.stringify(params)}`
+            )
+        }
+        const like = filter.find((f) => f.startsWith('path:like:'))
+        const unitId = like?.slice('path:like:'.length) ?? ''
+        if (unitId === '') {
+            throw new Error(
+                `subtree read sent without a whole identifier behind path:like: ${JSON.stringify(filter)}`
+            )
+        }
+        filters.push(like as string)
         if (unitId === failUnit) {
             throw new Error(`read of ${unitId} failed`)
         }
