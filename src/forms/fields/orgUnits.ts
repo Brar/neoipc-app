@@ -83,6 +83,55 @@ interface MeResult {
 }
 
 /**
+ * Subtree reads in flight at once. A form's pickers share one DHIS2
+ * instance, and one account can hold hundreds of capture units; four
+ * keeps a load quick without the app hammering the server.
+ */
+const SUBTREE_READ_CONCURRENCY = 4
+
+/**
+ * Runs `tasks` with at most `limit` of them in flight and answers their
+ * results in task order. Once a task rejects, no task that has not
+ * started begins; the tasks already in flight run on and their answers
+ * go unread, so a failing instance is not handed a queue of reads whose
+ * results nobody will read.
+ */
+const runBounded = async <T>(
+    tasks: (() => Promise<T>)[],
+    limit: number
+): Promise<T[]> => {
+    const results: T[] = []
+    let next = 0
+    let stopped = false
+    const worker = async (): Promise<void> => {
+        while (!stopped && next < tasks.length) {
+            const index = next
+            next += 1
+            try {
+                results[index] = await tasks[index]()
+            } catch (error) {
+                stopped = true
+                throw error
+            }
+        }
+    }
+    const workers: Promise<void>[] = []
+    for (let i = 0; i < Math.min(limit, tasks.length); i += 1) {
+        workers.push(worker())
+    }
+    await Promise.all(workers)
+    return results
+}
+
+/**
+ * In-flight `/api/me` reads by engine: two pickers of one form start
+ * together and share one read. Only the in-flight promise is held — the
+ * entry goes when the read settles, so sharing covers the in-flight
+ * overlap and never a past read.
+ */
+const captureUnitReads = new WeakMap<QueryEngine, Promise<CaptureUnit[]>>()
+
+/**
  * The current account's own capture units, read from `/api/me`. DHIS2
  * 2.42 and later apply `withinUserHierarchy=true` as one condition per
  * capture unit joined with AND (dhis2-core `5dbac13f41`, first in
@@ -91,13 +140,25 @@ interface MeResult {
  * separate subtrees. The app therefore asks for each capture unit's
  * subtree itself instead of using that parameter anywhere.
  */
-const readCaptureUnits = async (
-    engine: QueryEngine
-): Promise<CaptureUnit[]> => {
-    const result = (await engine.query({
-        me: { resource: 'me', params: { fields: CAPTURE_UNIT_FIELDS } },
-    })) as MeResult
-    return result.me?.organisationUnits ?? []
+const readCaptureUnits = (engine: QueryEngine): Promise<CaptureUnit[]> => {
+    const inFlight = captureUnitReads.get(engine)
+    if (inFlight !== undefined) {
+        return inFlight
+    }
+    const shared = engine
+        .query({
+            me: { resource: 'me', params: { fields: CAPTURE_UNIT_FIELDS } },
+        })
+        .then((result) => {
+            captureUnitReads.delete(engine)
+            return ((result as MeResult).me?.organisationUnits ?? [])
+        })
+        .catch((error: unknown) => {
+            captureUnitReads.delete(engine)
+            throw error
+        })
+    captureUnitReads.set(engine, shared)
+    return shared
 }
 
 /**
@@ -234,8 +295,12 @@ export interface OrgUnitLoad {
 /**
  * Every org unit of group `groupCode` within the current user's
  * hierarchy, for the pickers and the name lookup alike: read `/api/me`
- * for the account's capture units, then one paged read per capture unit
- * that is not beneath another one, and join the answers by UID.
+ * for the account's capture units (a read already in flight is shared),
+ * then one paged read per capture unit that is not beneath another one,
+ * up to {@link SUBTREE_READ_CONCURRENCY} subtrees side by side — pages
+ * inside one subtree run one after another because the pager's
+ * `pageCount` comes back with the first page — and join the answers by
+ * UID in capture-unit order.
  *
  * When `fetchTestUnitMarks` is set — only the report forms' department
  * pickers, which exclude test units, ask — the test departments are looked
@@ -261,19 +326,28 @@ export const loadOrgUnitRows = async (
 ): Promise<OrgUnitLoad> => {
     const captureUnits = captureUnitsToRead(await readCaptureUnits(engine))
     const rowsById = new Map<string, OrgUnitRow>()
-    for (const unit of captureUnits) {
+    const readSubtreeRows = async (unit: CaptureUnit): Promise<OrgUnitRow[]> => {
+        const rows: OrgUnitRow[] = []
         let page = 1
         let pageCount = 1
         do {
             const result = (await engine.query(
                 orgUnitsPageQuery(groupCode, unit.id, fields, page)
             )) as unknown as OrgUnitsPage
-            for (const row of result.ous.organisationUnits) {
-                rowsById.set(row.id, row)
-            }
+            rows.push(...result.ous.organisationUnits)
             pageCount = result.ous.pager?.pageCount ?? 1
             page += 1
         } while (page <= pageCount)
+        return rows
+    }
+    const rowsBySubtree = await runBounded(
+        captureUnits.map((unit) => () => readSubtreeRows(unit)),
+        SUBTREE_READ_CONCURRENCY
+    )
+    for (const rows of rowsBySubtree) {
+        for (const row of rows) {
+            rowsById.set(row.id, row)
+        }
     }
 
     if (fetchTestUnitMarks && captureUnits.length > 0) {
@@ -282,21 +356,28 @@ export const loadOrgUnitRows = async (
         )) as unknown as TestUnitAttributeIdResult
         const attributeId = attributeResult.attr?.attributes?.[0]?.id
         if (attributeId !== undefined) {
-            const markedIds = new Set<string>()
-            for (const unit of captureUnits) {
+            const readMarkedIds = async (unit: CaptureUnit): Promise<string[]> => {
+                const ids: string[] = []
                 let page = 1
                 let pageCount = 1
                 do {
                     const result = (await engine.query(
                         markedOrgUnitsPageQuery(attributeId, unit.id, page)
                     )) as unknown as MarkedOrgUnitsPage
-                    for (const marked of result.marked.organisationUnits) {
-                        markedIds.add(marked.id)
-                    }
+                    ids.push(...result.marked.organisationUnits.map((m) => m.id))
                     pageCount = result.marked.pager?.pageCount ?? 1
                     page += 1
                 } while (page <= pageCount)
+                return ids
             }
+            const markedIds = new Set(
+                (
+                    await runBounded(
+                        captureUnits.map((unit) => () => readMarkedIds(unit)),
+                        SUBTREE_READ_CONCURRENCY
+                    )
+                ).flat()
+            )
             for (const row of rowsById.values()) {
                 if (markedIds.has(row.id)) {
                     row.testUnitMarked = true

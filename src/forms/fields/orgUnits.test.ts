@@ -1,4 +1,5 @@
 import {
+    ORG_UNIT_NAME_FIELDS,
     ORG_UNIT_ROW_FIELDS,
     OrgUnitRow,
     allCodedUnitsExcluded,
@@ -406,6 +407,11 @@ interface FakeEngine {
     attributeCalls: () => { params: Record<string, unknown> }[]
     markedCalls: () => { params: Record<string, unknown> }[]
     pathFilters: (unitId: string) => number
+    meCalls: () => number
+    // Row and marked reads answer after a macrotask, so reads that
+    // genuinely overlap show up in these maxima; sequential awaits hold
+    // them at 1.
+    stats: { maxConcurrentRowReads: number; maxConcurrentMarkedReads: number }
 }
 
 const fakeEngine = ({
@@ -422,6 +428,14 @@ const fakeEngine = ({
     const queries: { ous?: { params: Record<string, unknown> } }[] = []
     const attrQueries: { attr?: { params: Record<string, unknown> } }[] = []
     const markedQueries: { marked?: { params: Record<string, unknown> } }[] = []
+    let meReads = 0
+    let concurrentRowReads = 0
+    let concurrentMarkedReads = 0
+    const stats = {
+        maxConcurrentRowReads: 0,
+        maxConcurrentMarkedReads: 0,
+    }
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
     const subtreeUnitId = (filter: string[]): string => {
         const like = filter.find((f) => f.startsWith('path:like:'))
         const unitId = like?.slice('path:like:'.length) ?? ''
@@ -434,6 +448,7 @@ const fakeEngine = ({
     }
     const query = jest.fn(async (q: Record<string, unknown>) => {
         if ('me' in q) {
+            meReads += 1
             return meWithoutUnitsKey ? { me: {} } : { me: { organisationUnits: units } }
         }
         if ('attr' in q) {
@@ -448,49 +463,69 @@ const fakeEngine = ({
         if ('marked' in q) {
             const params = (q as { marked: { params: Record<string, unknown> } }).marked.params
             markedQueries.push({ marked: { params } })
-            const unitId = subtreeUnitId(params.filter as string[])
-            if (unitId === failMarkedUnit) {
-                throw new Error(`marked-ids read of ${unitId} failed`)
-            }
-            const ids = markedByUnit[unitId] ?? []
-            return {
-                marked: {
-                    pager: { page: 1, pageCount: 1 },
-                    organisationUnits: ids.map((id) => ({ id })),
-                },
+            concurrentMarkedReads += 1
+            stats.maxConcurrentMarkedReads = Math.max(
+                stats.maxConcurrentMarkedReads,
+                concurrentMarkedReads
+            )
+            try {
+                await settle()
+                const unitId = subtreeUnitId(params.filter as string[])
+                if (unitId === failMarkedUnit) {
+                    throw new Error(`marked-ids read of ${unitId} failed`)
+                }
+                const ids = markedByUnit[unitId] ?? []
+                return {
+                    marked: {
+                        pager: { page: 1, pageCount: 1 },
+                        organisationUnits: ids.map((id) => ({ id })),
+                    },
+                }
+            } finally {
+                concurrentMarkedReads -= 1
             }
         }
         const params = (q as { ous: { params: Record<string, unknown> } }).ous.params
         queries.push({ ous: { params } })
-        const filter = params.filter as string[]
-        // A row read answers only what it was asked for: the role's org-unit
-        // group and a subtree, never the whole instance, and only the
-        // requested fields.
-        if (
-            !filter.some((f) =>
-                /^organisationUnitGroups\.code:eq:[^,]+$/.test(f)
-            )
-        ) {
-            throw new Error(
-                `row read sent without a group filter: ${JSON.stringify(filter)}`
-            )
-        }
-        if (typeof params.fields !== 'string' || params.fields === '') {
-            throw new Error(
-                `row read sent without requested fields: ${JSON.stringify(params)}`
-            )
-        }
-        const unitId = subtreeUnitId(filter)
-        if (unitId === failUnit) {
-            throw new Error(`read of ${unitId} failed`)
-        }
-        const pages = pagesByUnit[unitId] ?? [rowsByUnit[unitId] ?? []]
-        const page = params.page as number
-        return {
-            ous: {
-                pager: { page, pageCount: pages.length },
-                organisationUnits: pages[page - 1] ?? [],
-            },
+        concurrentRowReads += 1
+        stats.maxConcurrentRowReads = Math.max(
+            stats.maxConcurrentRowReads,
+            concurrentRowReads
+        )
+        try {
+            await settle()
+            const filter = params.filter as string[]
+            // A row read answers only what it was asked for: the role's
+            // org-unit group and a subtree, never the whole instance, and
+            // only the requested fields.
+            if (
+                !filter.some((f) =>
+                    /^organisationUnitGroups\.code:eq:[^,]+$/.test(f)
+                )
+            ) {
+                throw new Error(
+                    `row read sent without a group filter: ${JSON.stringify(filter)}`
+                )
+            }
+            if (typeof params.fields !== 'string' || params.fields === '') {
+                throw new Error(
+                    `row read sent without requested fields: ${JSON.stringify(params)}`
+                )
+            }
+            const unitId = subtreeUnitId(filter)
+            if (unitId === failUnit) {
+                throw new Error(`read of ${unitId} failed`)
+            }
+            const pages = pagesByUnit[unitId] ?? [rowsByUnit[unitId] ?? []]
+            const page = params.page as number
+            return {
+                ous: {
+                    pager: { page, pageCount: pages.length },
+                    organisationUnits: pages[page - 1] ?? [],
+                },
+            }
+        } finally {
+            concurrentRowReads -= 1
         }
     })
     return {
@@ -506,6 +541,8 @@ const fakeEngine = ({
             queries.filter((q) =>
                 (q.ous?.params as { filter: string[] }).filter.includes(`path:like:${unitId}`)
             ).length,
+        meCalls: () => meReads,
+        stats,
     }
 }
 
@@ -777,6 +814,123 @@ describe('loadOrgUnitRows', () => {
             await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
             expect(attributeCalls().length).toBe(0)
             expect(markedCalls().length).toBe(0)
+        })
+    })
+
+    describe('bounded subtree reads and the shared /api/me', () => {
+        const separateUnits = (n: number): CaptureUnit[] =>
+            Array.from({ length: n }, (_, i) => ({
+                id: `u${i + 1}`,
+                path: `/root/u${i + 1}`,
+            }))
+        const oneRowPerUnit = (n: number): Record<string, OrgUnitRow[]> =>
+            Object.fromEntries(
+                Array.from({ length: n }, (_, i) => [
+                    `u${i + 1}`,
+                    [unitRow(`id${i + 1}`, `DEPT_${i + 1}`)],
+                ])
+            )
+
+        it('reads at most four capture-unit subtrees side by side', async () => {
+            const { engine, stats } = fakeEngine({
+                units: separateUnits(6),
+                rowsByUnit: oneRowPerUnit(6),
+            })
+            const load = await loadOrgUnitRows(
+                engine as never,
+                'NEO_DEPARTMENT',
+                ORG_UNIT_ROW_FIELDS
+            )
+            expect(load.rows).toHaveLength(6)
+            expect(stats.maxConcurrentRowReads).toBe(4)
+            expect(stats.maxConcurrentMarkedReads).toBe(0)
+        })
+
+        it('keeps the marked-ids reads within the same bound', async () => {
+            const markedByUnit = Object.fromEntries(
+                separateUnits(6).map((u) => [u.id, [`mark-${u.id}`]])
+            )
+            const { engine, stats } = fakeEngine({
+                units: separateUnits(6),
+                rowsByUnit: oneRowPerUnit(6),
+                attributeId: 'attr1',
+                markedByUnit,
+            })
+            await loadOrgUnitRows(
+                engine as never,
+                'NEO_DEPARTMENT',
+                ORG_UNIT_ROW_FIELDS,
+                true
+            )
+            expect(stats.maxConcurrentRowReads).toBe(4)
+            expect(stats.maxConcurrentMarkedReads).toBe(4)
+        })
+
+        it('starts no further subtree reads once one has failed', async () => {
+            const units = separateUnits(8)
+            const { engine, organisationUnitCalls } = fakeEngine({
+                units,
+                rowsByUnit: oneRowPerUnit(8),
+                failUnit: 'u1',
+            })
+            await expect(
+                loadOrgUnitRows(
+                    engine as never,
+                    'NEO_DEPARTMENT',
+                    ORG_UNIT_ROW_FIELDS
+                )
+            ).rejects.toThrow('read of u1 failed')
+            // The reads a broken bound still issues after the caller has
+            // rejected are detached work; one macrotask lets every worker
+            // claim its next task before counting, so this assertion
+            // cannot pass by simply winning the race.
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            // Exactly the four reads already in flight when the failure
+            // aborted run on; the other four subtrees were never started.
+            // A failing instance must not keep receiving reads whose
+            // answers are guaranteed unread, as the sequential loop
+            // before the bound never issued any after a failure.
+            expect(organisationUnitCalls().length).toBe(4)
+        })
+
+        it('reads /api/me once for two loads that start together on one engine', async () => {
+            const { engine, meCalls } = fakeEngine({
+                units: separateUnits(2),
+                rowsByUnit: oneRowPerUnit(2),
+            })
+            const [picker, names] = await Promise.all([
+                loadOrgUnitRows(
+                    engine as never,
+                    'NEO_DEPARTMENT',
+                    ORG_UNIT_ROW_FIELDS
+                ),
+                loadOrgUnitRows(
+                    engine as never,
+                    'NEO_DEPARTMENT',
+                    ORG_UNIT_NAME_FIELDS
+                ),
+            ])
+            expect(meCalls()).toBe(1)
+            expect(picker.rows).toHaveLength(2)
+            expect(names.rows).toEqual(picker.rows)
+        })
+
+        it('reads /api/me again once a shared read has settled', async () => {
+            const { engine, meCalls } = fakeEngine({
+                units: separateUnits(2),
+                rowsByUnit: oneRowPerUnit(2),
+            })
+            await loadOrgUnitRows(
+                engine as never,
+                'NEO_DEPARTMENT',
+                ORG_UNIT_ROW_FIELDS
+            )
+            await loadOrgUnitRows(
+                engine as never,
+                'NEO_DEPARTMENT',
+                ORG_UNIT_ROW_FIELDS
+            )
+            expect(meCalls()).toBe(2)
         })
     })
 })

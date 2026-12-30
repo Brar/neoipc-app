@@ -27,6 +27,9 @@ Unreleased until it is versioned.
   account's missing organisation-unit assignment where the account holds no organisation unit at all,
   and on the Validation and Reference Report forms it adds that an empty selection makes the report
   cover all departments.
+- The department, hospital, and country pickers and the names of pre-selected units read the
+  account's capture-unit subtrees up to four at a time instead of one after another, and the pickers
+  of one form share a single `/api/me` read where each made its own.
 
 ### Removed
 
