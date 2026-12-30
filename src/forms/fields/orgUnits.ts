@@ -13,9 +13,11 @@ import {
  *    can be resolved to its country (the ancestor in the `COUNTRY`
  *    group) for benchmark Auto-match, without depending on hierarchy
  *    depth;
- *  - `attributeValues[value,attribute[code]]` — the `IsTestunit` attribute,
- *    which marks a test department on its own, like `TEST_UNITS`
- *    membership does (see `dhis2Constants` and {@link pickableCodeSet}).
+ *  - `testUnitMarked` — set on a row the picker's test-department lookup
+ *    marked: the picker asked for the **ids of the test departments** and this
+ *    row's id came back. `pickableCodeSet` drops such a row while
+ *    `TEST_UNITS` is excluded, the way `TEST_UNITS` membership is dropped.
+ *    Absent where the caller did not ask for the marks.
  */
 export interface OrgUnitRow {
     id: string
@@ -23,10 +25,7 @@ export interface OrgUnitRow {
     displayName: string
     parent?: { displayName: string }
     organisationUnitGroups?: { code: string | null }[]
-    attributeValues?: {
-        value: string | boolean | null
-        attribute: { code: string | null }
-    }[]
+    testUnitMarked?: boolean
     ancestors?: {
         code: string | null
         organisationUnitGroups?: { code: string | null }[]
@@ -61,12 +60,11 @@ export interface CaptureUnit {
 /** Fields of `/api/me` the subtree reads are derived from. */
 export const CAPTURE_UNIT_FIELDS = 'organisationUnits[id,path]'
 
-/** The row fields the pickers need (group membership + ancestors + the test-unit attribute). */
+/** The row fields the pickers need (group membership + ancestors). */
 export const ORG_UNIT_ROW_FIELDS =
     'id,code,displayName,parent[displayName],' +
     'organisationUnitGroups[code],' +
-    'ancestors[code,organisationUnitGroups[code]],' +
-    'attributeValues[value,attribute[code]]'
+    'ancestors[code,organisationUnitGroups[code]]'
 
 /** The row fields the name lookup needs. */
 export const ORG_UNIT_NAME_FIELDS = 'id,code,displayName'
@@ -152,10 +150,79 @@ export const orgUnitsPageQuery = (
 })
 
 /**
+ * The read for the `IsTestunit` attribute's id: the organisation-unit
+ * attribute definition by code, `id` only. The picker asks for the **ids of
+ * the test departments**, and the marked read below filters on this id
+ * (`<id>:eq:true`), so it reads no attribute value (see
+ * {@link loadOrgUnitRows}). An empty answer marks no department, leaving
+ * group membership alone to decide; a failed read rejects the whole load.
+ */
+const testUnitAttributeIdQuery = () => ({
+    attr: {
+        resource: 'attributes',
+        params: {
+            filter: [
+                `code:eq:${TEST_UNIT_ATTRIBUTE_CODE}`,
+                'organisationUnitAttribute:eq:true',
+            ],
+            fields: 'id',
+        },
+    },
+})
+
+interface TestUnitAttributeIdResult {
+    attr?: { attributes?: { id: string }[] }
+}
+
+/**
+ * One page of the marked-departments read for one capture unit: the ids of the
+ * org units carrying the `IsTestunit` attribute as true within the subtree,
+ * `id` only. The `true` comparison runs in DHIS2's `:eq:true` attribute filter
+ * — the same filter neoipcr applies (`dhis2-metadata-orgunits.R`) — so the app
+ * reads ids, never values. Scoped to one capture unit with `path:like:<UID>`
+ * like every org-unit read here, and intersected with the group-filtered rows
+ * by id, so it needs no group filter of its own.
+ */
+const markedOrgUnitsPageQuery = (
+    attributeId: string,
+    captureUnitId: string,
+    page: number
+) => ({
+    marked: {
+        resource: 'organisationUnits',
+        params: {
+            filter: [
+                `${attributeId}:eq:true`,
+                `path:like:${captureUnitId}`,
+            ],
+            fields: 'id',
+            order: 'id:asc',
+            pageSize: PAGE_SIZE,
+            page,
+        },
+    },
+})
+
+interface MarkedOrgUnitsPage {
+    marked: {
+        pager?: { page: number; pageCount: number }
+        organisationUnits: { id: string }[]
+    }
+}
+
+/**
  * Every org unit of group `groupCode` within the current user's
  * hierarchy, for the pickers and the name lookup alike: read `/api/me`
  * for the account's capture units, then one paged read per capture unit
  * that is not beneath another one, and join the answers by UID.
+ *
+ * When `fetchTestUnitMarks` is set — only the report forms' department
+ * pickers, which exclude test units, ask — the test departments are looked
+ * up the way neoipcr does: the `IsTestunit` attribute's id once, then a
+ * per-capture-unit read of the ids carrying it as true, and a row whose id
+ * comes back is flagged `testUnitMarked`. An empty attribute list marks
+ * nothing and makes no marked read, so group membership alone decides; a
+ * failed read rejects the whole load like any other.
  *
  * Every request carries the capture unit's own `path:like:` filter:
  * **which org units take part in NeoIPC is not every account's business**,
@@ -168,7 +235,8 @@ export const orgUnitsPageQuery = (
 export const loadOrgUnitRows = async (
     engine: QueryEngine,
     groupCode: string,
-    fields: string
+    fields: string,
+    fetchTestUnitMarks = false
 ): Promise<OrgUnitRow[]> => {
     const captureUnits = captureUnitsToRead(await readCaptureUnits(engine))
     const rowsById = new Map<string, OrgUnitRow>()
@@ -186,6 +254,36 @@ export const loadOrgUnitRows = async (
             page += 1
         } while (page <= pageCount)
     }
+
+    if (fetchTestUnitMarks && captureUnits.length > 0) {
+        const attributeResult = (await engine.query(
+            testUnitAttributeIdQuery()
+        )) as unknown as TestUnitAttributeIdResult
+        const attributeId = attributeResult.attr?.attributes?.[0]?.id
+        if (attributeId !== undefined) {
+            const markedIds = new Set<string>()
+            for (const unit of captureUnits) {
+                let page = 1
+                let pageCount = 1
+                do {
+                    const result = (await engine.query(
+                        markedOrgUnitsPageQuery(attributeId, unit.id, page)
+                    )) as unknown as MarkedOrgUnitsPage
+                    for (const marked of result.marked.organisationUnits) {
+                        markedIds.add(marked.id)
+                    }
+                    pageCount = result.marked.pager?.pageCount ?? 1
+                    page += 1
+                } while (page <= pageCount)
+            }
+            for (const row of rowsById.values()) {
+                if (markedIds.has(row.id)) {
+                    row.testUnitMarked = true
+                }
+            }
+        }
+    }
+
     return [...rowsById.values()]
 }
 
@@ -242,37 +340,10 @@ export const ancestorCountryCodesForSelection = (
 }
 
 /**
- * True when the row carries the `IsTestunit` attribute as true — the way a
- * department is marked a test unit on its own, apart from `TEST_UNITS`
- * group membership, which neoipcr reads alongside it (its test-unit lookup
- * filters the attribute with `:eq:true` server-side; see
- * `TEST_UNIT_ATTRIBUTE_CODE`). The Web API serializes an attribute value as
- * a JSON string or null — never a JSON boolean or number — so the text form
- * decides: trimmed and lower-cased, only `true` flags. The lower-casing is
- * deliberate and errs one way: offering a unit the data layer would drop
- * breaks the report — an abort on its own, or a silent absence beside other
- * units — while a unit wrongly left out only costs a choice the user notices
- * and questions. So a sloppily entered `True` counts as flagged even where
- * the data layer's exact `true` match would keep it. Any other value —
- * `false`, blank, other text — leaves the row pickable. The `value === true`
- * branch is defensive only: the metadata API has no typed organization-unit
- * attribute serialization (verified against DHIS2 2.40 core), yet a boolean
- * reaching here would mean a test unit and is treated as one.
- */
-const carriesTestUnitAttribute = (row: OrgUnitRow): boolean =>
-    (row.attributeValues ?? []).some(
-        (attribute) =>
-            attribute.attribute?.code === TEST_UNIT_ATTRIBUTE_CODE &&
-            (attribute.value === true ||
-                (typeof attribute.value === 'string' &&
-                    attribute.value.trim().toLowerCase() === 'true'))
-    )
-
-/**
  * The set of pickable `code`s in `rows`: those with a non-empty code that
  * are not test units while `excludeGroupCodes` holds `TEST_UNITS`. A row is
- * a test unit when it belongs to any excluded group **or** carries the
- * `IsTestunit` attribute as true (see {@link carriesTestUnitAttribute}),
+ * a test unit when it belongs to any excluded group **or** the read marked
+ * it as a test department (`testUnitMarked`, see {@link loadOrgUnitRows}),
  * because neoipcr drops both kinds before applying any department filter
  * and the picker must never offer what the data layer removes.
  * `OrganisationUnitMultiSelect` shares one call across the option list,
@@ -291,7 +362,7 @@ export const pickableCodeSet = (
         const inExcludedGroup = (row.organisationUnitGroups ?? []).some(
             (group) => group.code !== null && excluded.has(group.code)
         )
-        if (inExcludedGroup || (excludeTestUnits && carriesTestUnitAttribute(row)))
+        if (inExcludedGroup || (excludeTestUnits && row.testUnitMarked === true))
             continue
         codes.add(row.code)
     }

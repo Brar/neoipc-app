@@ -2,6 +2,7 @@ import { useDataEngine } from '@dhis2/app-runtime'
 import i18n from '@dhis2/d2-i18n'
 import { MultiSelectField, MultiSelectOption, NoticeBox } from '@dhis2/ui'
 import React, { FC, useEffect, useRef, useState } from 'react'
+import { TEST_UNITS_GROUP_CODE } from '../../config/dhis2Constants'
 import LiveRegion from '../../components/LiveRegion'
 import styles from '../formLayout.module.css'
 import {
@@ -27,7 +28,8 @@ interface OrganisationUnitMultiSelectProps {
      * options — the complement of {@link groupCode}'s include filter. A
      * row belonging to any of these groups is dropped from the list and
      * reconciled out of the current selection; holding `TEST_UNITS` also
-     * drops rows carrying the `IsTestunit` attribute as true, which
+     * makes the picker look up the test departments (the ids the
+     * `IsTestunit` attribute marks) and drop the rows it finds, which
      * neoipcr treats as test units exactly like group members (see
      * {@link pickableCodeSet}). The report forms pass `TEST_UNITS` on
      * their department picker unless "Include test data" is on, so test
@@ -119,8 +121,17 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     const [rows, setRows] = useState<OrgUnitRow[] | null>(null)
     const [error, setError] = useState<Error | null>(null)
 
-    // Held in a ref so a changing `onRowsLoaded` identity doesn't
-    // re-trigger the fetch effect (which keys only on engine + groupCode).
+    // The only consumer of the test-department marks is this picker's own
+    // exclusion of TEST_UNITS, so the marks are asked for exactly while that
+    // exclusion is active (the "Include test data" toggle flips it) and never
+    // otherwise. A boolean derived from the exclusion's contents, so the fetch
+    // effect re-runs only when the toggle flips, not on array-identity churn.
+    const fetchTestUnitMarks = (excludeGroupCodes ?? []).includes(
+        TEST_UNITS_GROUP_CODE
+    )
+
+    // Held in a ref so a changing `onRowsLoaded` identity doesn't re-trigger
+    // the fetch effect (which keys on engine, groupCode, and the marks flag).
     const onRowsLoadedRef = useRef(onRowsLoaded)
     onRowsLoadedRef.current = onRowsLoaded
 
@@ -135,7 +146,7 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         setRows(null)
         setError(null)
 
-        loadOrgUnitRows(engine, groupCode, ORG_UNIT_ROW_FIELDS)
+        loadOrgUnitRows(engine, groupCode, ORG_UNIT_ROW_FIELDS, fetchTestUnitMarks)
             .then((all) => {
                 if (!cancelled) {
                     setRows(all)
@@ -153,7 +164,10 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         return () => {
             cancelled = true
         }
-    }, [engine, groupCode])
+        // fetchTestUnitMarks enters the deps so the "Include test data"
+        // toggle re-reads: excluding test units needs the marks, including
+        // them does not, and the loaded rows must reflect which.
+    }, [engine, groupCode, fetchTestUnitMarks])
 
     // Keep the parent's selection ⊆ the pickable options once the list has
     // loaded. It must not run while loading (`rows === null`): the option

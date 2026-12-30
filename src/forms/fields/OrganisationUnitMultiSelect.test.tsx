@@ -35,6 +35,11 @@ interface ReadFakes {
     rowsByUnit?: Record<string, OrgUnitRow[]>
     // A capture unit whose subtree read fails.
     failUnit?: string
+    // The id the attributes read answers for IsTestunit; null answers an
+    // empty list, which the picker reads as "no department is marked".
+    attributeId?: string | null
+    // The org-unit ids each subtree's marked-ids read answers with.
+    markedByUnit?: Record<string, string[]>
 }
 
 // The account reads each of its own subtrees through `path:like:<UID>`; the
@@ -44,11 +49,36 @@ const subtreeEngine = ({
     units,
     rowsByUnit = {},
     failUnit,
+    attributeId = null,
+    markedByUnit = {},
 }: ReadFakes): { query: jest.Mock; filters: string[] } => {
     const filters: string[] = []
     const query = jest.fn(async (q: Record<string, unknown>) => {
         if ('me' in q) {
             return { me: { organisationUnits: units } }
+        }
+        if ('attr' in q) {
+            const attributes = attributeId === null ? [] : [{ id: attributeId }]
+            return { attr: { attributes } }
+        }
+        if ('marked' in q) {
+            const params = (q.marked as { params: Record<string, unknown> })
+                .params
+            const filter = params.filter as string[]
+            const like = filter.find((f) => f.startsWith('path:like:'))
+            if (like === undefined) {
+                throw new Error(
+                    `marked-ids read sent without a path:like filter: ${JSON.stringify(filter)}`
+                )
+            }
+            const unitId = like.slice('path:like:'.length)
+            const ids = markedByUnit[unitId] ?? []
+            return {
+                marked: {
+                    pager: { page: 1, pageCount: 1 },
+                    organisationUnits: ids.map((id) => ({ id })),
+                },
+            }
         }
         const params = (q.ous as { params: Record<string, unknown> }).params
         const filter = params.filter as string[]
@@ -251,24 +281,22 @@ describe('OrganisationUnitMultiSelect', () => {
         expect(onRowsLoaded).not.toHaveBeenCalled()
     })
 
-    // neoipcr treats a department as a test unit when it carries the
-    // `IsTestunit` attribute even without `TEST_UNITS` group membership; a
-    // selection holding one must reconcile out exactly as a grouped test
-    // department does, or the render it enables aborts or silently narrows.
-    it('reconciles a department flagged only by the IsTestunit attribute out of the selection while test units are excluded', async () => {
-        const testUnit: OrgUnitRow = {
-            id: 't1',
-            code: 'DEPT_T',
-            displayName: 'Test Laboratory Ward',
-            attributeValues: [
-                { value: 'true', attribute: { code: 'IsTestunit' } },
-            ],
-        }
+    // neoipcr treats a department the `IsTestunit` attribute marks as a test
+    // unit even without `TEST_UNITS` group membership; the picker learns this
+    // from the ids that attribute marks and a selection holding one must
+    // reconcile out exactly as a grouped test department does, or the render
+    // it enables aborts or silently narrows.
+    it('reconciles a department the lookup marked as a test unit out of the selection while test units are excluded', async () => {
         const { query: subtreeQuery } = subtreeEngine({
             units: [{ id: 'u1', path: '/root/h1/u1' }],
             rowsByUnit: {
-                u1: [row('d1', 'DEPT_A', 'Internal Medicine'), testUnit],
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
             },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
         })
         installEngine(subtreeQuery)
         const onChange = jest.fn()
@@ -281,5 +309,53 @@ describe('OrganisationUnitMultiSelect', () => {
         await settle()
 
         expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
+    })
+
+    // The load asks for the marks exactly while the exclusions hold
+    // `TEST_UNITS`: including test data again keeps a marked department in
+    // the selection and reads no marks, and excluding them again reads the
+    // marks afresh and drops the department from the selection.
+    it('drops a marked department again when test data are excluded once more', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+        const markedReads = (): number =>
+            query.mock.calls.filter(([q]) => 'marked' in (q as object)).length
+
+        render({
+            selectedCodes: ['DEPT_A'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(markedReads()).toBe(1)
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: undefined,
+            onChange,
+        })
+        await settle()
+        expect(onChange).not.toHaveBeenCalled()
+        expect(markedReads()).toBe(1)
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
+        expect(markedReads()).toBe(2)
     })
 })

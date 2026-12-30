@@ -19,6 +19,9 @@ Unreleased until it is versioned.
   `scripts/sort-pot.mjs` sorts every entry and drops the extractor's date headers, so the file
   changes only when a translatable string does, and the pull-request checks fail when the committed
   template is not what the build wrote.
+- The report forms' department picker recognises test departments by asking for their ids — the
+  organisation units the `IsTestunit` attribute marks — and reads no attribute value. The exclusion
+  itself is unchanged: a test department is offered only while "Include test data" is on.
 
 ### Removed
 

@@ -14,17 +14,12 @@ import {
 const row = (
     code: string | null,
     groups: string[] = [],
-    ancestors: { code: string | null; groups: string[] }[] = [],
-    attributes: { code: string | null; value: string | boolean | null }[] = []
+    ancestors: { code: string | null; groups: string[] }[] = []
 ): OrgUnitRow => ({
     id: code ?? 'no-code',
     code,
     displayName: code ?? 'Unnamed',
     organisationUnitGroups: groups.map((c) => ({ code: c })),
-    attributeValues: attributes.map((a) => ({
-        value: a.value,
-        attribute: { code: a.code },
-    })),
     ancestors: ancestors.map((a) => ({
         code: a.code,
         organisationUnitGroups: a.groups.map((c) => ({ code: c })),
@@ -181,85 +176,58 @@ describe('allCodedUnitsExcluded', () => {
     })
 })
 
-// neoipcr counts a department as a test unit when it is a member of the
-// `TEST_UNITS` group **or** carries the `IsTestunit` attribute itself, and
-// drops both kinds unless "Include test data" is on. The pickers must agree
-// with the data layer, or a department flagged only by the attribute is
-// offered, picked — and either aborts the render alone or vanishes from it
-// beside others.
-describe('test-unit exclusion by the IsTestunit attribute', () => {
+// A department is a test unit when it is a member of the `TEST_UNITS` group
+// **or** the `IsTestunit` attribute marks it. The picker asks for the **ids
+// of the test departments** — one `code:eq:IsTestunit` read for the
+// attribute's id, then a per-capture-unit read filtered by
+// `<attribute id>:eq:true` — and a returned row is flagged by
+// `testUnitMarked` alone. The `true` comparison happens in DHIS2's
+// `:eq:true` filter, the same filter neoipcr applies
+// (`dhis2-metadata-orgunits.R`), so the picker reads no attribute value.
+// The pickers' standing rule: a department the data layer will drop must
+// never be offered, or it aborts the render alone or vanishes from it
+// silently beside other units.
+describe('test-unit exclusion by the marked department ids', () => {
     const TEST = 'TEST_UNITS'
-    const flagged = (
-        code: string,
-        value: string | boolean | null,
-        attributeCode = 'IsTestunit'
-    ): OrgUnitRow =>
-        row(code, ['NEO_DEPARTMENT'], [], [{ code: attributeCode, value }])
+    const marked = (code: string): OrgUnitRow => ({
+        id: code,
+        code,
+        displayName: code,
+        organisationUnitGroups: [{ code: 'NEO_DEPARTMENT' }],
+        testUnitMarked: true,
+    })
 
-    it('drops a department carrying the attribute as true when test units are excluded', () => {
-        const rows = [row('D1', ['NEO_DEPARTMENT']), flagged('T1', 'true')]
+    it('drops a row the read marked as a test department', () => {
+        const rows = [row('D1', ['NEO_DEPARTMENT']), marked('T1')]
         const set = pickableCodeSet(rows, [TEST])
         expect(set.has('D1')).toBe(true)
         expect(set.has('T1')).toBe(false)
     })
 
-    it('reads the attribute as a DHIS2 boolean value too', () => {
-        const rows = [row('D1', ['NEO_DEPARTMENT']), flagged('T1', true)]
-        expect(pickableCodeSet(rows, [TEST]).has('T1')).toBe(false)
-    })
-
-    it('keeps every coded row when test units are not excluded', () => {
-        const rows = [flagged('T1', 'true'), row('D2', ['NEO_DEPARTMENT'])]
+    it('keeps every coded row while test units are not excluded', () => {
+        const rows = [marked('T1'), row('D2', ['NEO_DEPARTMENT'])]
         expect([...pickableCodeSet(rows, [])].sort()).toEqual(['D2', 'T1'])
     })
 
-    it('counts only true: false, blank, other text, and a false-ish one stay pickable', () => {
-        const rows = [
-            flagged('K1', 'false'),
-            flagged('K2', ''),
-            flagged('K3', '1'),
-            flagged('K4', null),
-        ]
-        expect([...pickableCodeSet(rows, [TEST])].sort()).toEqual([
-            'K1',
-            'K2',
-            'K3',
-            'K4',
-        ])
-    })
-
-    it('reads true regardless of case and surrounding blanks', () => {
-        const rows = [flagged('T1', ' TRUE '), flagged('T2', 'True')]
-        expect(pickableCodeSet(rows, [TEST]).size).toBe(0)
-    })
-
-    it('resolves the attribute by its exact code, so no other attribute flags a unit', () => {
-        const rows = [
-            flagged('K1', 'true', 'IsTestunitX'),
-            flagged('K2', 'true', 'istestunit'),
-        ]
-        expect([...pickableCodeSet(rows, [TEST])].sort()).toEqual(['K1', 'K2'])
-    })
-
-    it('holds the all-excluded notice when every coded unit is flagged only by the attribute', () => {
-        const rows = [flagged('T1', 'true'), flagged('T2', true)]
+    it('holds the all-excluded notice when the only coded units are marked', () => {
+        const rows = [marked('T1'), marked('T2')]
         expect(allCodedUnitsExcluded(rows, [TEST])).toBe(true)
     })
 
-    it('reconciles an attribute-flagged department out of the selection once test units are excluded', () => {
-        const rows = [row('D1', ['NEO_DEPARTMENT']), flagged('T1', 'true')]
+    it('reconciles a marked department out of the selection once test units are excluded', () => {
+        const rows = [row('D1', ['NEO_DEPARTMENT']), marked('T1')]
         expect(desiredSelection(rows, [TEST], ['D1', 'T1'], false)).toEqual([
             'D1',
         ])
     })
 
-    it('fetches the attribute values with the rows the pickers load', () => {
+    it('asks for the row fields without attribute values', () => {
         const params = (
             orgUnitsPageQuery('NEO_DEPARTMENT', 'u1', ORG_UNIT_ROW_FIELDS, 1) as {
                 ous: { params: Record<string, unknown> }
             }
         ).ous.params
-        expect(params.fields).toContain('attributeValues[value,attribute[code]]')
+        expect(params.fields).not.toContain('attributeValues')
     })
 })
 
@@ -347,29 +315,78 @@ interface FakeReads {
     pagesByUnit?: Record<string, OrgUnitRow[][]>
     // A capture unit whose subtree read fails.
     failUnit?: string
+    // The id the `attributes` read answers with for the IsTestunit
+    // definition. Null (the default) answers with an empty list, which marks
+    // no department.
+    attributeId?: string | null
+    // The id read of the attribute definition itself fails.
+    failAttribute?: boolean
+    // The org-unit ids each subtree's marked-ids read answers with.
+    markedByUnit?: Record<string, string[]>
+    // A capture unit whose marked-ids read fails.
+    failMarkedUnit?: string
 }
 
 interface FakeEngine {
     engine: { query: jest.Mock }
     query: jest.Mock
     organisationUnitCalls: () => { params: Record<string, unknown> }[]
+    attributeCalls: () => { params: Record<string, unknown> }[]
+    markedCalls: () => { params: Record<string, unknown> }[]
     pathFilters: (unitId: string) => number
 }
 
-const fakeEngine = ({ units, rowsByUnit = {}, pagesByUnit = {}, failUnit }: FakeReads): FakeEngine => {
+const fakeEngine = ({
+    units,
+    rowsByUnit = {},
+    pagesByUnit = {},
+    failUnit,
+    attributeId = null,
+    failAttribute,
+    markedByUnit = {},
+    failMarkedUnit,
+}: FakeReads): FakeEngine => {
     const queries: { ous?: { params: Record<string, unknown> } }[] = []
-    const query = jest.fn(async (q: { ous?: { params: Record<string, unknown> } }) => {
-        if ('me' in q) {
-            return { me: { organisationUnits: units } }
-        }
-        queries.push(q)
-        const params = q.ous?.params as Record<string, unknown>
-        const filter = params.filter as string[]
+    const attrQueries: { attr?: { params: Record<string, unknown> } }[] = []
+    const markedQueries: { marked?: { params: Record<string, unknown> } }[] = []
+    const subtreeUnitId = (filter: string[]): string => {
         const like = filter.find((f) => f.startsWith('path:like:'))
         if (like === undefined) {
             throw new Error(`subtree read sent without a path:like filter: ${JSON.stringify(filter)}`)
         }
-        const unitId = like.slice('path:like:'.length)
+        return like.slice('path:like:'.length)
+    }
+    const query = jest.fn(async (q: Record<string, unknown>) => {
+        if ('me' in q) {
+            return { me: { organisationUnits: units } }
+        }
+        if ('attr' in q) {
+            const params = (q as { attr: { params: Record<string, unknown> } }).attr.params
+            attrQueries.push({ attr: { params } })
+            if (failAttribute) {
+                throw new Error('attribute-id read failed')
+            }
+            const attributes = attributeId === null ? [] : [{ id: attributeId }]
+            return { attr: { attributes } }
+        }
+        if ('marked' in q) {
+            const params = (q as { marked: { params: Record<string, unknown> } }).marked.params
+            markedQueries.push({ marked: { params } })
+            const unitId = subtreeUnitId(params.filter as string[])
+            if (unitId === failMarkedUnit) {
+                throw new Error(`marked-ids read of ${unitId} failed`)
+            }
+            const ids = markedByUnit[unitId] ?? []
+            return {
+                marked: {
+                    pager: { page: 1, pageCount: 1 },
+                    organisationUnits: ids.map((id) => ({ id })),
+                },
+            }
+        }
+        const params = (q as { ous: { params: Record<string, unknown> } }).ous.params
+        queries.push({ ous: { params } })
+        const unitId = subtreeUnitId(params.filter as string[])
         if (unitId === failUnit) {
             throw new Error(`read of ${unitId} failed`)
         }
@@ -387,6 +404,10 @@ const fakeEngine = ({ units, rowsByUnit = {}, pagesByUnit = {}, failUnit }: Fake
         query,
         organisationUnitCalls: () =>
             queries.map((q) => ({ params: q.ous?.params as Record<string, unknown> })),
+        attributeCalls: () =>
+            attrQueries.map((q) => ({ params: q.attr?.params as Record<string, unknown> })),
+        markedCalls: () =>
+            markedQueries.map((q) => ({ params: q.marked?.params as Record<string, unknown> })),
         pathFilters: (unitId: string) =>
             queries.filter((q) =>
                 (q.ous?.params as { filter: string[] }).filter.includes(`path:like:${unitId}`)
@@ -487,5 +508,119 @@ describe('loadOrgUnitRows', () => {
         await expect(
             loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
         ).rejects.toThrow('read of u2 failed')
+    })
+
+    describe('the test-department lookup', () => {
+        it('reads the IsTestunit attribute id once, by code, when the caller asks for the marks', async () => {
+            const { engine, attributeCalls } = fakeEngine({
+                units: [
+                    { id: 'u1', path: '/root/u1' },
+                    { id: 'u2', path: '/root/u2' },
+                ],
+                attributeId: 'attr1',
+            })
+            await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS, true)
+            const attrs = attributeCalls()
+            expect(attrs.length).toBe(1)
+            const params = attrs[0].params as { filter: string[]; fields: string }
+            expect(params.filter).toEqual([
+                'code:eq:IsTestunit',
+                'organisationUnitAttribute:eq:true',
+            ])
+            expect(params.fields).toBe('id')
+        })
+
+        it('reads the marked ids once per capture unit, by the attribute id and the subtree', async () => {
+            const { engine, markedCalls } = fakeEngine({
+                units: [
+                    { id: 'u1', path: '/root/u1' },
+                    { id: 'u2', path: '/root/u2' },
+                ],
+                attributeId: 'attr1',
+                markedByUnit: { u1: ['d1'] },
+            })
+            await loadOrgUnitRows(
+                engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
+            )
+            const calls = markedCalls()
+            expect(calls.length).toBe(2)
+            for (const call of calls) {
+                const filter = call.params.filter as string[]
+                expect(filter).toContain('attr1:eq:true')
+                expect(filter.some((f) => f.startsWith('path:like:'))).toBe(true)
+                expect(call.params.fields).toBe('id')
+            }
+        })
+
+        it('marks a returned department so the picker drops it while test units are excluded', async () => {
+            const { engine } = fakeEngine({
+                units: [{ id: 'u1', path: '/root/u1' }],
+                attributeId: 'attr1',
+                rowsByUnit: {
+                    u1: [
+                        { id: 'd1', code: 'DEPT_A', displayName: 'A' },
+                        { id: 't1', code: 'DEPT_T', displayName: 'T' },
+                    ],
+                },
+                markedByUnit: { u1: ['t1'] },
+            })
+            const rows = await loadOrgUnitRows(
+                engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
+            )
+            const pickable = pickableCodeSet(rows, ['TEST_UNITS'])
+            expect(pickable.has('DEPT_T')).toBe(false)
+            expect(pickable.has('DEPT_A')).toBe(true)
+        })
+
+        it('marks nothing and reads no marked ids on an empty attribute list', async () => {
+            const { engine, markedCalls } = fakeEngine({
+                units: [{ id: 'u1', path: '/root/u1' }],
+                attributeId: null,
+                rowsByUnit: { u1: [{ id: 't1', code: 'DEPT_T', displayName: 'T' }] },
+            })
+            const rows = await loadOrgUnitRows(
+                engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
+            )
+            expect(markedCalls().length).toBe(0)
+            expect(pickableCodeSet(rows, ['TEST_UNITS']).has('DEPT_T')).toBe(true)
+        })
+
+        it('fails the whole load when a marked-ids read fails', async () => {
+            const { engine } = fakeEngine({
+                units: [
+                    { id: 'u1', path: '/root/u1' },
+                    { id: 'u2', path: '/root/u2' },
+                ],
+                attributeId: 'attr1',
+                failMarkedUnit: 'u2',
+            })
+            await expect(
+                loadOrgUnitRows(
+                    engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
+                )
+            ).rejects.toThrow('marked-ids read of u2 failed')
+        })
+
+        it('fails the whole load when the attribute-id read fails', async () => {
+            const { engine } = fakeEngine({
+                units: [{ id: 'u1', path: '/root/u1' }],
+                failAttribute: true,
+            })
+            await expect(
+                loadOrgUnitRows(
+                    engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
+                )
+            ).rejects.toThrow('attribute-id read failed')
+        })
+
+        it('reads neither the attribute nor the marked ids when the caller does not ask', async () => {
+            const { engine, attributeCalls, markedCalls } = fakeEngine({
+                units: [{ id: 'u1', path: '/root/u1' }],
+                attributeId: 'attr1',
+            })
+            await loadOrgUnitRows(engine as never, 'NEO_DEPARTMENT', FIELDS)
+            expect(attributeCalls().length).toBe(0)
+            expect(markedCalls().length).toBe(0)
+        })
     })
 })
