@@ -342,7 +342,10 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
                         showParentInLabel
                         selectedCodes={values.departmentFilter}
                         onChange={setField('departmentFilter')}
-                        emptyMeansAll
+                        emptyMeansAll={
+                            !usingSavedDataset &&
+                            values.countryFilter.length === 0
+                        }
                         disabled={usingSavedDataset}
                     />
                     <SingleSelectField

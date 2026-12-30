@@ -464,10 +464,10 @@ describe('OrganisationUnitMultiSelect', () => {
         )
     })
 
-    // On a picker whose form takes an empty choice for every department, the
-    // follow-up stands whenever the choice is empty — an initial empty
-    // choice included.
-    it('says an empty choice covers all departments on a picker that takes empty for all', async () => {
+    // A choice that was empty from the start is what the field's help text
+    // already asks for, so the picker says nothing about all departments
+    // until a notice names what left the choice.
+    it('says nothing about all departments when the choice was empty from the start', async () => {
         const { query: subtreeQuery } = subtreeEngine({
             units: [{ id: 'u1', path: '/root/u1' }],
             rowsByUnit: {
@@ -482,17 +482,11 @@ describe('OrganisationUnitMultiSelect', () => {
 
         await settle()
 
-        expect(regionOf('status').textContent).toContain(
+        expect(regionOf('status').textContent).not.toContain(
             'No department is selected now, so the report covers all of them.'
         )
         expect(regionOf('status').textContent).not.toContain(
             'No longer selected, because'
-        )
-
-        render({})
-        await settle()
-        expect(regionOf('status').textContent).not.toContain(
-            'No department is selected now, so the report covers all of them.'
         )
     })
 

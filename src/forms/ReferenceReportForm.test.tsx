@@ -141,6 +141,19 @@ describe('ReferenceReportForm', () => {
         })
     }
 
+    // The props of the picker last rendered for this field; the pickers
+    // stand in for their real ones, and their `onChange` is what a user's
+    // choice reaches the form through.
+    const pickerProps = (
+        name: string
+    ): { emptyMeansAll?: boolean; onChange?: (codes: string[]) => void } => {
+        const calls = mockedPicker.mock.calls
+            .map(([props]) => props)
+            .filter((props) => props?.name === name)
+        if (calls.length === 0) throw new Error(`no ${name} picker rendered`)
+        return calls[calls.length - 1]
+    }
+
     const statusRegionWith = (text: string): HTMLElement | undefined =>
         Array.from(host.querySelectorAll<HTMLElement>('[role="status"]')).find(
             (region) => region.textContent?.includes(text)
@@ -237,6 +250,48 @@ describe('ReferenceReportForm', () => {
             .map(([props]) => props)
             .find((props) => props.name === 'departmentFilter')
         expect(departmentFilter).toMatchObject({ showParentInLabel: true })
+    })
+
+    // An empty department choice stands for every department only while
+    // nothing else narrows the report; a saved dataset or a chosen country
+    // does, and the picker must not promise all departments then.
+    it('withholds the all-departments promise while a saved dataset is selected', () => {
+        mockedUseAppContext.mockReturnValue({
+            me: { id: 'u1', authorities: ['ALL'] },
+            referenceDataSets: [
+                {
+                    id: 'ds1',
+                    displayName: 'Stored set',
+                    reportingPeriodFrom: '2025-01-01',
+                    reportingPeriodTo: '2025-06-30',
+                    birthWeightFrom: null,
+                    birthWeightTo: null,
+                    gestationalAgeFrom: null,
+                    gestationalAgeTo: null,
+                    countries: [],
+                    includeTestUnits: false,
+                    includeNonCorePatients: false,
+                    createdAt: '2025-07-01T00:00:00Z',
+                },
+            ],
+            reloadReferenceDataSets: jest.fn().mockResolvedValue(undefined),
+        })
+        render()
+        openSection('Live-fetch filters')
+
+        expect(pickerProps('departmentFilter').emptyMeansAll).toBeFalsy()
+    })
+
+    it('withholds the all-departments promise once a country is selected', () => {
+        render()
+        openSection('Live-fetch filters')
+
+        expect(pickerProps('departmentFilter').emptyMeansAll).toBeTruthy()
+
+        act(() => pickerProps('countryFilter').onChange?.(['COUNTRY_X']))
+        render()
+
+        expect(pickerProps('departmentFilter').emptyMeansAll).toBeFalsy()
     })
 
     it('announces an empty reference-data listing politely', () => {

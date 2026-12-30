@@ -81,11 +81,15 @@ interface OrganisationUnitMultiSelectProps {
      */
     singleLabel?: string
     /**
-     * The form takes an empty selection for **every** unit of the group,
-     * so a selection that empties itself must be said out loud. The
-     * Validation and Reference Report forms set this on their department
-     * picker; the Partner Report's form refuses an empty selection and
-     * does not.
+     * The form takes an empty selection for **every** unit of the group.
+     * The picker then says an emptied selection out loud, but only while a
+     * "No longer selected" notice stands beside it — a choice that was
+     * empty from the start is what the field's help text asks for, and
+     * "now" would speak of a change nobody made. A form sets this only
+     * while the empty selection really covers everything: the Validation
+     * Report's form does, the Reference Report's only while neither a
+     * saved dataset nor a chosen country narrows the report; the Partner
+     * Report's form refuses an empty selection and never does.
      */
     emptyMeansAll?: boolean
 }
@@ -350,7 +354,9 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                                     )}
                                 </NoticeBox>
                             )}
-                        {emptyMeansAll && selectedCodes.length === 0 && (
+                        {dropped !== null &&
+                            emptyMeansAll &&
+                            selectedCodes.length === 0 && (
                                 <NoticeBox>
                                     {i18n.t(
                                         'No department is selected now, so the report covers all of them.'
