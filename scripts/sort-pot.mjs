@@ -91,10 +91,11 @@ messages.sort(
 // Both maps are prototype-less. A `{}` would read a context named
 // `constructor` or `__proto__` as already present through the prototype
 // chain, skip its group, and write the group's messages onto `Object`
-// instead of into the output — those entries then leave the file. gettext
-// carries no restriction on a context name, so one such string in the
-// template is enough to lose messages; a null-prototype map has no chain to
-// read through, and every context is a real key.
+// instead of into the output — those entries then leave the file.
+// gettext-parser parses such a context as a real one and writes it back
+// intact, so one such string in the template is enough to lose
+// messages; a null-prototype map has no chain to read through, and
+// every context is a real key.
 const translations = Object.create(null)
 for (const { context, msgid, entry } of messages) {
     if (!(context in translations)) translations[context] = Object.create(null)

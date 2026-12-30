@@ -134,9 +134,9 @@ const captureUnitReads = new WeakMap<QueryEngine, Promise<CaptureUnit[]>>()
 /**
  * The current account's own capture units, read from `/api/me`. DHIS2
  * 2.42.0 to 2.43.2.1 apply `withinUserHierarchy=true` as one condition
- * per capture unit joined with AND (dhis2-core `5dbac13f41`, first in
- * 2.42.0, repaired in 2.43.3), which for several capture units matches
- * only org units whose
+ * per capture unit joined with AND (introduced in dhis2-core
+ * `5dbac13f41`, repaired in 2.43.3 by `1a38963c1b`), which for several
+ * capture units matches only org units whose
  * path holds **every** one of them — nothing at all for capture units in
  * separate subtrees. The app therefore asks for each capture unit's
  * subtree itself instead of using that parameter anywhere.

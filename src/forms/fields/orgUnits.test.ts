@@ -398,6 +398,10 @@ interface FakeReads {
     markedByUnit?: Record<string, string[]>
     // A capture unit whose marked-ids read fails.
     failMarkedUnit?: string
+    // Milliseconds a subtree read waits before answering, by capture unit
+    // id, so one subtree can be made to finish before another started
+    // earlier.
+    delayMsByUnit?: Record<string, number>
 }
 
 interface FakeEngine {
@@ -424,6 +428,7 @@ const fakeEngine = ({
     failAttribute,
     markedByUnit = {},
     failMarkedUnit,
+    delayMsByUnit = {},
 }: FakeReads): FakeEngine => {
     const queries: { ous?: { params: Record<string, unknown> } }[] = []
     const attrQueries: { attr?: { params: Record<string, unknown> } }[] = []
@@ -435,7 +440,12 @@ const fakeEngine = ({
         maxConcurrentRowReads: 0,
         maxConcurrentMarkedReads: 0,
     }
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+    const settle = (ms = 0) =>
+        new Promise((resolve) => setTimeout(resolve, ms))
+    const delayFor = (filter: string[]): number => {
+        const like = filter.find((f) => f.startsWith('path:like:'))
+        return delayMsByUnit[like?.slice('path:like:'.length) ?? ''] ?? 0
+    }
     const subtreeUnitId = (filter: string[]): string => {
         const like = filter.find((f) => f.startsWith('path:like:'))
         const unitId = like?.slice('path:like:'.length) ?? ''
@@ -469,7 +479,7 @@ const fakeEngine = ({
                 concurrentMarkedReads
             )
             try {
-                await settle()
+                await settle(delayFor(params.filter as string[]))
                 const unitId = subtreeUnitId(params.filter as string[])
                 if (unitId === failMarkedUnit) {
                     throw new Error(`marked-ids read of ${unitId} failed`)
@@ -493,8 +503,8 @@ const fakeEngine = ({
             concurrentRowReads
         )
         try {
-            await settle()
             const filter = params.filter as string[]
+            await settle(delayFor(filter))
             // A row read answers only what it was asked for: the role's
             // org-unit group and a subtree, never the whole instance, and
             // only the requested fields.
@@ -848,6 +858,32 @@ describe('loadOrgUnitRows', () => {
             expect(stats.maxConcurrentMarkedReads).toBe(0)
         })
 
+        it('keeps the answers in capture-unit order when a later subtree finishes first', async () => {
+            const { engine } = fakeEngine({
+                units: separateUnits(2),
+                rowsByUnit: {
+                    u1: [unitRow('id1', 'DEPT_A')],
+                    u2: [unitRow('id2', 'DEPT_B')],
+                },
+                delayMsByUnit: { u1: 30 },
+            })
+            const load = await loadOrgUnitRows(
+                engine as never,
+                'NEO_DEPARTMENT',
+                ORG_UNIT_ROW_FIELDS
+            )
+            // u2 finishes first; the join still runs in capture-unit
+            // order, as `runBounded` in orgUnits.ts answers its tasks in
+            // that order. A guard: the sequential loop before the bound
+            // already guaranteed this, so it is green without the
+            // change — it defends the documented contract against a
+            // future variant that joins by completion order.
+            expect(load.rows.map((row) => row.code)).toEqual([
+                'DEPT_A',
+                'DEPT_B',
+            ])
+        })
+
         it('keeps the marked-ids reads within the same bound', async () => {
             const markedByUnit = Object.fromEntries(
                 separateUnits(6).map((u) => [u.id, [`mark-${u.id}`]])
@@ -918,6 +954,10 @@ describe('loadOrgUnitRows', () => {
         })
 
         it('reads /api/me again once a shared read has settled', async () => {
+            // Green on base too: base never cached. A guard — the
+            // sharing test above stays green under a variant that
+            // caches settled reads; only this one goes red, because
+            // the entry must be gone once the read settles.
             const { engine, meCalls } = fakeEngine({
                 units: separateUnits(2),
                 rowsByUnit: oneRowPerUnit(2),
