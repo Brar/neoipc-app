@@ -133,9 +133,10 @@ const captureUnitReads = new WeakMap<QueryEngine, Promise<CaptureUnit[]>>()
 
 /**
  * The current account's own capture units, read from `/api/me`. DHIS2
- * 2.42 and later apply `withinUserHierarchy=true` as one condition per
- * capture unit joined with AND (dhis2-core `5dbac13f41`, first in
- * 2.42.0), which for several capture units matches only org units whose
+ * 2.42.0 to 2.43.2.1 apply `withinUserHierarchy=true` as one condition
+ * per capture unit joined with AND (dhis2-core `5dbac13f41`, first in
+ * 2.42.0, repaired in 2.43.3), which for several capture units matches
+ * only org units whose
  * path holds **every** one of them — nothing at all for capture units in
  * separate subtrees. The app therefore asks for each capture unit's
  * subtree itself instead of using that parameter anywhere.
@@ -314,7 +315,12 @@ export interface OrgUnitLoad {
  * **which org units take part in NeoIPC is not every account's business**,
  * so nothing is ever read instance-wide and filtered afterwards — the
  * same confidentiality boundary `withinUserHierarchy` was meant to
- * enforce, restored on the versions where it broke. A failed read of any
+ * enforce, restored on the versions where it broke.
+ * NEOIPC-COMPAT(capture_unit_scoped_orgunit_reads): remove once every
+ * instance the app is served on runs beyond DHIS2 2.42.7.1 and 2.43.2.1
+ * (repaired in 2.43.3; the reason is in `readCaptureUnits`), when
+ * `withinUserHierarchy` can carry the boundary again — never an
+ * instance-wide read filtered afterwards. A failed read of any
  * one capture unit rejects the whole load (the caller shows the error):
  * a partial answer must not read as "no departments".
  */

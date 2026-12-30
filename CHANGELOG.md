@@ -49,8 +49,9 @@ Unreleased until it is versioned.
 - The department, hospital, and country pickers and the names of pre-selected units no longer come up
   empty for an account whose capture units sit in separate subtrees: the app now reads each of the
   account's own capture units' subtrees and joins the answers, where it had relied on DHIS2's
-  `withinUserHierarchy` filter, which since 2.42 matches only organisation units holding *every*
-  capture unit in its path and so matched nothing.
+  `withinUserHierarchy` filter — on 2.42.0 to 2.42.7.1 and 2.43.0 to 2.43.2.1 that filter matches
+  only organisation units holding *every* capture unit in their path, so it matched nothing
+  (repaired in 2.43.3).
 - Departments marked as test units by the `IsTestunit` attribute — which the reports' data layer
   leaves out like `TEST_UNITS` group members do — are no longer offered by, or left in, the report
   forms' department picker unless test data is included: one picked alone failed the render, and one

@@ -11,7 +11,7 @@ DHIS2 origin — production fidelity, not the `yarn start:dev` proxy.
 | Spec | Covers |
 |------|--------|
 | `nav-authority` | Authority-filtered left-nav: superuser sees all five items; a report-only user sees the three report items and neither admin item. |
-| `org-unit-picker` | Per-user department scoping (`withinUserHierarchy`): each report user sees only their country's department. |
+| `org-unit-picker` | Per-user department scoping (the per-capture-unit subtree reads in `orgUnits.ts`): each report user sees only their country's department. |
 | `partner-report-online` | Online render: HTML mounts `#neoipc-rendered-report`; PDF triggers a `partner-report.pdf` download. |
 | `partner-report-data-file` | Render from an uploaded partner-data JSON, both formats. *(needs a real fixture — see [`fixtures/README.md`](fixtures/README.md); the spec self-skips without one)* |
 | `partner-report-json` | The JSON output round trip: download the department dataset the Partner Report is computed from, feed it back through the upload path, and get a report out — the one assertion that catches the R producer and the Quarto consumer drifting apart. |

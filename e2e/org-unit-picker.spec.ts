@@ -5,10 +5,11 @@ import { gotoApp } from './report-actions'
 
 /**
  * Per-user department scoping. The org-unit query is scoped to the user's
- * data-view subtree (`withinUserHierarchy` in `src/forms/fields/orgUnits.ts`),
- * so each report user reaches only their own country's department and not the
- * other's. **This is the spec the `withinUserHierarchy` regression breaks** —
- * drop that param and both users would reach every `{CC}_TEST_TEST` department.
+ * own capture units by the per-capture-unit `path:like:` filters in
+ * `src/forms/fields/orgUnits.ts`, so each report user reaches only their
+ * own country's department and not the other's. **This is the spec that
+ * breaks when that scoping goes** — without it, both users would reach
+ * every `{CC}_TEST_TEST` department.
  *
  * Each of these users has exactly one department, so the form states it as a
  * value rather than offering a picker. Asserting the collapsed value is a

@@ -597,6 +597,8 @@ describe('loadOrgUnitRows', () => {
         expect(pathFilters('u3')).toBe(1)
     })
 
+    // NEOIPC-COMPAT(capture_unit_scoped_orgunit_reads): see loadOrgUnitRows
+    // in orgUnits.ts.
     it("sends no organisation-unit request without the account's own path filter, and none with withinUserHierarchy", async () => {
         const { engine, organisationUnitCalls } = fakeEngine({
             units: [
