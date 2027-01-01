@@ -1,6 +1,7 @@
 import { useDataEngine } from '@dhis2/app-runtime'
 import React, { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
+import { subtreeEngine } from '../../test-utils/subtreeEngine'
 import { OrgUnitRow } from './orgUnits'
 import OrganisationUnitMultiSelect from './OrganisationUnitMultiSelect'
 
@@ -22,100 +23,6 @@ const row = (
     code: string | null,
     displayName: string
 ): OrgUnitRow => ({ id, code, displayName })
-
-interface CaptureUnit {
-    id: string
-    path: string
-}
-
-interface ReadFakes {
-    // The account's capture units, as /api/me lists them.
-    units: CaptureUnit[]
-    // The rows each subtree read answers with, by capture unit id.
-    rowsByUnit?: Record<string, OrgUnitRow[]>
-    // A capture unit whose subtree read fails.
-    failUnit?: string
-    // The id the attributes read answers for IsTestunit; null answers an
-    // empty list, which the picker reads as "no department is marked".
-    attributeId?: string | null
-    // The org-unit ids each subtree's marked-ids read answers with.
-    markedByUnit?: Record<string, string[]>
-}
-
-// The account reads each of its own subtrees through `path:like:<UID>`; the
-// fake answers those reads and records every request that leaves, so a test
-// can hold that nothing unfiltered does.
-const subtreeEngine = ({
-    units,
-    rowsByUnit = {},
-    failUnit,
-    attributeId = null,
-    markedByUnit = {},
-}: ReadFakes): { query: jest.Mock; filters: string[] } => {
-    const filters: string[] = []
-    const query = jest.fn(async (q: Record<string, unknown>) => {
-        if ('me' in q) {
-            return { me: { organisationUnits: units } }
-        }
-        if ('attr' in q) {
-            const attributes = attributeId === null ? [] : [{ id: attributeId }]
-            return { attr: { attributes } }
-        }
-        if ('marked' in q) {
-            const params = (q.marked as { params: Record<string, unknown> })
-                .params
-            const filter = params.filter as string[]
-            const like = filter.find((f) => f.startsWith('path:like:'))
-            const unitId = like?.slice('path:like:'.length) ?? ''
-            if (unitId === '') {
-                throw new Error(
-                    `marked-ids read sent without a whole identifier behind path:like: ${JSON.stringify(filter)}`
-                )
-            }
-            const ids = markedByUnit[unitId] ?? []
-            return {
-                marked: {
-                    pager: { page: 1, pageCount: 1 },
-                    organisationUnits: ids.map((id) => ({ id })),
-                },
-            }
-        }
-        const params = (q.ous as { params: Record<string, unknown> }).params
-        const filter = params.filter as string[]
-        if (
-            !filter.some((f) =>
-                /^organisationUnitGroups\.code:eq:[^,]+$/.test(f)
-            )
-        ) {
-            throw new Error(
-                `row read sent without a group filter: ${JSON.stringify(filter)}`
-            )
-        }
-        if (typeof params.fields !== 'string' || params.fields === '') {
-            throw new Error(
-                `row read sent without requested fields: ${JSON.stringify(params)}`
-            )
-        }
-        const like = filter.find((f) => f.startsWith('path:like:'))
-        const unitId = like?.slice('path:like:'.length) ?? ''
-        if (unitId === '') {
-            throw new Error(
-                `subtree read sent without a whole identifier behind path:like: ${JSON.stringify(filter)}`
-            )
-        }
-        filters.push(like as string)
-        if (unitId === failUnit) {
-            throw new Error(`read of ${unitId} failed`)
-        }
-        return {
-            ous: {
-                pager: { page: 1, pageCount: 1 },
-                organisationUnits: rowsByUnit[unitId] ?? [],
-            },
-        }
-    })
-    return { query, filters }
-}
 
 describe('OrganisationUnitMultiSelect', () => {
     let host: HTMLDivElement
@@ -151,6 +58,8 @@ describe('OrganisationUnitMultiSelect', () => {
             excludeGroupCodes: string[]
             onChange: (codes: string[]) => void
             emptyMeansAll: boolean
+            groupCode: string
+            collapseWhenSingle: boolean
         }> = {}
     ): void => {
         act(() =>
@@ -158,10 +67,12 @@ describe('OrganisationUnitMultiSelect', () => {
                 <OrganisationUnitMultiSelect
                     name="departmentFilter"
                     label="Departments"
-                    groupCode="NEO_DEPARTMENT"
+                    singleLabel="Department"
+                    groupCode={overrides.groupCode ?? 'NEO_DEPARTMENT'}
                     selectedCodes={overrides.selectedCodes ?? []}
                     excludeGroupCodes={overrides.excludeGroupCodes}
                     emptyMeansAll={overrides.emptyMeansAll ?? false}
+                    collapseWhenSingle={overrides.collapseWhenSingle ?? false}
                     onChange={overrides.onChange ?? jest.fn()}
                     onRowsLoaded={onRowsLoaded}
                 />
@@ -330,10 +241,10 @@ describe('OrganisationUnitMultiSelect', () => {
         expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
     })
 
-    // The load asks for the marks exactly while the exclusions hold
-    // `TEST_UNITS`: including test data again keeps a marked department in
-    // the selection and reads no marks, and excluding them again reads the
-    // marks afresh and drops the department from the selection.
+    // Every load carries the marks, so the exclusion toggle only applies
+    // them: including test data keeps a marked department in the selection,
+    // excluding them again drops it from the marks already in hand, and
+    // neither flip starts a read of its own.
     it('drops a marked department again when test data are excluded once more', async () => {
         const { query: subtreeQuery } = subtreeEngine({
             units: [{ id: 'u1', path: '/root/h1/u1' }],
@@ -375,7 +286,53 @@ describe('OrganisationUnitMultiSelect', () => {
         })
         await settle()
         expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
-        expect(markedReads()).toBe(2)
+        expect(markedReads()).toBe(1)
+    })
+
+    // The notice names a department that left because test data are
+    // excluded; once test data are included again, that reason is gone and
+    // the notice must leave with it — nothing was newly dropped, so only
+    // the notice's own condition can end it.
+    it('drops the test-unit notice when test data are included again', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+
+        render({
+            selectedCodes: ['DEPT_A'],
+            excludeGroupCodes: undefined,
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).not.toContain(
+            'No longer selected, because test data are not included'
+        )
+        // Including test data again must not bring the dropped department
+        // back into the selection on its own: the user adds it, or it stays
+        // out.
+        expect(
+            onChange.mock.calls.every((call) => !call[0].includes('DEPT_T'))
+        ).toBe(true)
     })
 
     // An account that holds no organisation unit at all must hear that its
@@ -515,6 +472,335 @@ describe('OrganisationUnitMultiSelect', () => {
         )
     })
 
+    // Switching "Include test data" off must not wait for a new read of the
+    // departments: the marks are read on every load and the switch only
+    // applies them, so the marked department leaves the selection with the
+    // switch itself, and a read that would fail takes neither the picker nor
+    // the choice with it.
+    it('drops a marked department when test data are excluded, without waiting for a new read', async () => {
+        const { query: subtreeQuery, controls } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['DEPT_A', 'DEPT_T'] })
+        await settle()
+        controls.holdRowReadsAfter = 1
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+
+        expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
+        expect(host.querySelector('[data-test="departmentFilter"]')).not.toBeNull()
+        controls.releaseHeld()
+        await settle()
+    })
+
+    it('keeps the picker on screen when test data are excluded, where a new read would fail', async () => {
+        const { query: subtreeQuery, controls } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['DEPT_A', 'DEPT_T'] })
+        await settle()
+        controls.failRowReadsAfter = 1
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+
+        expect(regionOf('alert').textContent).toBe('')
+        expect(host.querySelector('[data-test="departmentFilter"]')).not.toBeNull()
+        expect(onChange).toHaveBeenCalledWith(['DEPT_A'])
+    })
+
+    // A group member and a department the attribute marks leave together;
+    // the reconciliation runs once, over rows that already hold the marks,
+    // and one notice names both.
+    it('names both kinds of department that leave the selection in one notice', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    {
+                        id: 'g1',
+                        code: 'DEPT_G',
+                        displayName: 'Quarantine Ward',
+                        organisationUnitGroups: [{ code: 'TEST_UNITS' }],
+                    },
+                    { id: 'm1', code: 'DEPT_M', displayName: 'Calibration Ward' },
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['m1'] },
+        })
+        installEngine(subtreeQuery)
+        let selection = ['DEPT_G', 'DEPT_M']
+        const onChange = jest.fn((codes: string[]) => {
+            selection = codes
+        })
+
+        render({ selectedCodes: selection, onChange })
+        await settle()
+
+        // The form re-renders with what the picker handed it while a new
+        // read of the departments is still in flight — where a second
+        // reconciliation would replace the first notice.
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Quarantine Ward, Calibration Ward'
+        )
+        expect(onChange).toHaveBeenLastCalledWith([])
+    })
+
+    it('names both kinds that left when the picker collapses to the last one', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    {
+                        id: 'g1',
+                        code: 'DEPT_G',
+                        displayName: 'Quarantine Ward',
+                        organisationUnitGroups: [{ code: 'TEST_UNITS' }],
+                    },
+                    { id: 'm1', code: 'DEPT_M', displayName: 'Calibration Ward' },
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['m1'] },
+        })
+        installEngine(subtreeQuery)
+        let selection = ['DEPT_G', 'DEPT_M']
+        const onChange = jest.fn((codes: string[]) => {
+            selection = codes
+        })
+
+        render({ selectedCodes: selection, onChange })
+        await settle()
+
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+            collapseWhenSingle: true,
+        })
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+            collapseWhenSingle: true,
+        })
+        await settle()
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+            collapseWhenSingle: true,
+        })
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Quarantine Ward, Calibration Ward'
+        )
+        expect(
+            host.querySelector('[data-test="departmentFilter-single"]')?.textContent
+        ).toContain('Internal Medicine')
+        expect(onChange).toHaveBeenLastCalledWith(['DEPT_A'])
+    })
+
+    // "No department is selected now, so the report covers all of them." is
+    // only true while a department can be picked at all: where every
+    // department of the account is a test unit, the notice beside it says
+    // the opposite, and a report over "all" of them validates none.
+    it('does not promise the report covers all departments where none can be picked', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    { id: 't1', code: 'DEPT_T1', displayName: 'Calibration Ward' },
+                    { id: 't2', code: 'DEPT_T2', displayName: 'Test Bench' },
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1', 't2'] },
+        })
+        installEngine(subtreeQuery)
+        let selection = ['DEPT_T1']
+        const onChange = jest.fn((codes: string[]) => {
+            selection = codes
+        })
+
+        render({ selectedCodes: selection, emptyMeansAll: true, onChange })
+        await settle()
+
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            emptyMeansAll: true,
+            onChange,
+        })
+        await settle()
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            emptyMeansAll: true,
+            onChange,
+        })
+        await settle()
+
+        const status = regionOf('status').textContent ?? ''
+        expect(status).toContain(
+            'No longer selected, because test data are not included: Calibration Ward'
+        )
+        expect(status).not.toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+    })
+
+    it('promises the report covers all departments while one of them can still be picked', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    { id: 't1', code: 'DEPT_T1', displayName: 'Calibration Ward' },
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        let selection = ['DEPT_T1']
+        const onChange = jest.fn((codes: string[]) => {
+            selection = codes
+        })
+
+        render({ selectedCodes: selection, emptyMeansAll: true, onChange })
+        await settle()
+
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            emptyMeansAll: true,
+            onChange,
+        })
+        await settle()
+        render({
+            selectedCodes: selection,
+            excludeGroupCodes: ['TEST_UNITS'],
+            emptyMeansAll: true,
+            onChange,
+        })
+        await settle()
+
+        expect(regionOf('status').textContent).toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+    })
+
+    // A member of the `TEST_UNITS` group needs no attribute mark to be a
+    // test unit: it leaves under the test-data notice, never as "no longer
+    // available", whatever else the read found.
+    it('names a TEST_UNITS group member as test data it left out, with no department marked', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    {
+                        id: 'g1',
+                        code: 'DEPT_G',
+                        displayName: 'Quarantine Ward',
+                        organisationUnitGroups: [{ code: 'TEST_UNITS' }],
+                    },
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                ],
+            },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({
+            selectedCodes: ['DEPT_G'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+
+        const status = regionOf('status').textContent ?? ''
+        expect(status).toContain(
+            'No longer selected, because test data are not included: Quarantine Ward'
+        )
+        expect(status).not.toContain('no longer available')
+    })
+
+    // A standing notice belongs to the read it came from; a new read answers
+    // about the departments now, and must not be shown behind the old news.
+    it('drops a standing notice when a new read of the departments starts', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+            rowsByUnit: { u1: [row('d1', 'DEPT_A', 'Internal Medicine')] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['GONE'], onChange })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+
+        render({ selectedCodes: [], onChange, groupCode: 'NEO_HOSPITAL' })
+        await settle()
+        expect(regionOf('status').textContent).not.toContain(
+            'No longer selected'
+        )
+    })
+
     it('names the department that left the selection for no longer being available', async () => {
         const { query: subtreeQuery } = subtreeEngine({
             units: [{ id: 'u1', path: '/root/u1' }],
@@ -600,8 +886,10 @@ describe('OrganisationUnitMultiSelect', () => {
         await flush()
         await flush()
 
-        // Restart the load while the first subtree read is still in flight.
-        render({ excludeGroupCodes: ['TEST_UNITS'] })
+        // Restart the load while the first subtree read is still in flight:
+        // another group of departments, which is the change that starts a
+        // new load.
+        render({ groupCode: 'NEO_WARD' })
         await settle()
 
         // The first read answers, after the second load has landed.

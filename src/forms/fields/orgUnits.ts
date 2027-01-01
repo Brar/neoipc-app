@@ -303,8 +303,10 @@ export interface OrgUnitLoad {
  * `pageCount` comes back with the first page — and join the answers by
  * UID in capture-unit order.
  *
- * When `fetchTestUnitMarks` is set — only the report forms' department
- * pickers, which exclude test units, ask — the test departments are looked
+ * When `fetchTestUnitMarks` is set — the pickers set it on every load, so
+ * the "Include test data" switch applies marks it already holds and starts
+ * no read of its own, even in a picker whose account never excludes test
+ * units — the test departments are looked
  * up the way neoipcr does: the `IsTestunit` attribute's id once, then a
  * per-capture-unit read of the ids carrying it as true, and a row whose id
  * comes back is flagged `testUnitMarked`. An empty attribute list marks

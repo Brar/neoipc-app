@@ -368,6 +368,19 @@ describe('ValidationReportForm', () => {
         ).toBeDefined()
     })
 
+    // The picker only promises the all-departments sentence for an empty
+    // selection when the form says the empty filter means all departments.
+    // Without this prop the promise disappears from the one form that needs
+    // it, inside the picker's own tests, where nothing notices.
+    it('tells the department picker that an empty selection means all departments', () => {
+        renderForm()
+
+        const pickerProps = mockedPicker.mock.calls
+            .map(([props]) => props)
+            .find((props) => props.name === 'departmentFilter')
+        expect(pickerProps.emptyMeansAll).toBe(true)
+    })
+
     it('announces "No selectable departments" when every coded department is a test unit', () => {
         renderForm()
 

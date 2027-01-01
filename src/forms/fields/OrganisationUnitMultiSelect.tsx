@@ -28,12 +28,13 @@ interface OrganisationUnitMultiSelectProps {
      * options — the complement of {@link groupCode}'s include filter. A
      * row belonging to any of these groups is dropped from the list and
      * reconciled out of the current selection; holding `TEST_UNITS` also
-     * makes the picker look up the test departments (the ids the
-     * `IsTestunit` attribute marks) and drop the rows it finds, which
-     * neoipcr treats as test units exactly like group members (see
-     * {@link pickableCodeSet}). The report forms pass `TEST_UNITS` on
-     * their department picker unless "Include test data" is on, so test
-     * departments are offered (and stay selected) only while it is.
+     * drops the test departments (the ids the `IsTestunit` attribute
+     * marks, read with every load so the switch applies marks it already
+     * holds, see {@link pickableCodeSet}), which neoipcr treats as test
+     * units exactly like group members. The report forms pass
+     * `TEST_UNITS` on their department picker unless "Include test data"
+     * is on, so test departments are offered (and stay selected) only
+     * while it is.
      */
     excludeGroupCodes?: string[]
     /**
@@ -146,17 +147,8 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     const [captureUnitsRead, setCaptureUnitsRead] = useState(0)
     const [dropped, setDropped] = useState<DroppedNotice | null>(null)
 
-    // The only consumer of the test-department marks is this picker's own
-    // exclusion of TEST_UNITS, so the marks are asked for exactly while that
-    // exclusion is active (the "Include test data" toggle flips it) and never
-    // otherwise. A boolean derived from the exclusion's contents, so the fetch
-    // effect re-runs only when the toggle flips, not on array-identity churn.
-    const fetchTestUnitMarks = (excludeGroupCodes ?? []).includes(
-        TEST_UNITS_GROUP_CODE
-    )
-
     // Held in a ref so a changing `onRowsLoaded` identity doesn't re-trigger
-    // the fetch effect (which keys on engine, groupCode, and the marks flag).
+    // the fetch effect (which keys on engine and groupCode alone).
     const onRowsLoadedRef = useRef(onRowsLoaded)
     onRowsLoadedRef.current = onRowsLoaded
 
@@ -173,7 +165,7 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         setCaptureUnitsRead(0)
         setDropped(null)
 
-        loadOrgUnitRows(engine, groupCode, ORG_UNIT_ROW_FIELDS, fetchTestUnitMarks)
+        loadOrgUnitRows(engine, groupCode, ORG_UNIT_ROW_FIELDS, true)
             .then((load) => {
                 if (!cancelled) {
                     setRows(load.rows)
@@ -192,10 +184,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         return () => {
             cancelled = true
         }
-        // fetchTestUnitMarks enters the deps so the "Include test data"
-        // toggle re-reads: excluding test units needs the marks, including
-        // them does not, and the loaded rows must reflect which.
-    }, [engine, groupCode, fetchTestUnitMarks])
+        // The marks are read with every load, not only while the exclusion
+        // asks for them: the toggle must apply marks it already holds, so
+        // excluding test units starts no read of its own. A read held or
+        // failed on the toggle would otherwise leave the form holding a test
+        // department the choice beside it excludes.
+    }, [engine, groupCode])
 
     // Keep the parent's selection ⊆ the pickable options once the list has
     // loaded. It must not run while loading (`rows === null`): the option
@@ -205,6 +199,9 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     // once "Include test data" is switched off (it leaves the option set
     // via `excludeGroupCodes`).
     const excludeKey = (excludeGroupCodes ?? []).join(',')
+    const excludesTestUnits = (excludeGroupCodes ?? []).includes(
+        TEST_UNITS_GROUP_CODE
+    )
     useEffect(() => {
         if (rows === null) return
         const desired = desiredSelection(
@@ -311,7 +308,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                                 )}
                             </NoticeBox>
                         )}
-                        {dropped !== null && dropped.testUnit.length > 0 && (
+                        {dropped !== null &&
+                            dropped.testUnit.length > 0 &&
+                            // The notice states a reason that only holds
+                            // while the exclusion is on; switching test
+                            // data back in ends it without a new drop.
+                            excludesTestUnits && (
                             <NoticeBox>
                                 {i18n.t(
                                     'No longer selected, because test data are not included: {{departments}}',
@@ -358,9 +360,14 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                                     )}
                                 </NoticeBox>
                             )}
+                        // Only while at least one department can be picked:
+                        // where none can, the empty selection is not the
+                        // user's free choice, and the sentence beside it
+                        // already says why nothing can be picked.
                         {dropped !== null &&
                             emptyMeansAll &&
-                            selectedCodes.length === 0 && (
+                            selectedCodes.length === 0 &&
+                            pickableCodes.size > 0 && (
                                 <NoticeBox>
                                     {i18n.t(
                                         'No department is selected now, so the report covers all of them.'

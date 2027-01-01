@@ -386,6 +386,9 @@ interface FakeReads {
     rowsByUnit?: Record<string, OrgUnitRow[]>
     // Pages per subtree read, for a read that spans more than one page.
     pagesByUnit?: Record<string, OrgUnitRow[][]>
+    // Pages per marked-ids read, for a marked read that spans more than one
+    // page.
+    markedPagesByUnit?: Record<string, string[][]>
     // A capture unit whose subtree read fails.
     failUnit?: string
     // The id the `attributes` read answers with for the IsTestunit
@@ -423,6 +426,7 @@ const fakeEngine = ({
     meWithoutUnitsKey,
     rowsByUnit = {},
     pagesByUnit = {},
+    markedPagesByUnit = {},
     failUnit,
     attributeId = null,
     failAttribute,
@@ -484,11 +488,15 @@ const fakeEngine = ({
                 if (unitId === failMarkedUnit) {
                     throw new Error(`marked-ids read of ${unitId} failed`)
                 }
-                const ids = markedByUnit[unitId] ?? []
+                const pages =
+                    markedPagesByUnit[unitId] ?? [markedByUnit[unitId] ?? []]
+                const page = params.page as number
                 return {
                     marked: {
-                        pager: { page: 1, pageCount: 1 },
-                        organisationUnits: ids.map((id) => ({ id })),
+                        pager: { page, pageCount: pages.length },
+                        organisationUnits: (pages[page - 1] ?? []).map(
+                            (id) => ({ id })
+                        ),
                     },
                 }
             } finally {
@@ -775,6 +783,53 @@ describe('loadOrgUnitRows', () => {
             const pickable = pickableCodeSet(rows, ['TEST_UNITS'])
             expect(pickable.has('DEPT_T')).toBe(false)
             expect(pickable.has('DEPT_A')).toBe(true)
+        })
+
+        // The paging of the marked read is what makes a marked department
+        // beyond its first page known, so the picker can drop it. The marks
+        // of both pages must accumulate into one set: a last-page-wins
+        // assignment loses the marked department of page 1, and a stop after
+        // the first page loses the one of page 2.
+        it('keeps paging the marked ids until the pager is exhausted', async () => {
+            const { engine, markedCalls } = fakeEngine({
+                units: [{ id: 'u1', path: '/root/u1' }],
+                attributeId: 'attr1',
+                rowsByUnit: {
+                    u1: [
+                        { id: 'd1', code: 'DEPT_A', displayName: 'A' },
+                        { id: 't1', code: 'DEPT_T', displayName: 'T' },
+                    ],
+                },
+                markedPagesByUnit: { u1: [['d1'], ['t1']] },
+            })
+            const { rows } = await loadOrgUnitRows(
+                engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
+            )
+            const pickable = pickableCodeSet(rows, ['TEST_UNITS'])
+            expect(pickable.has('DEPT_T')).toBe(false)
+            expect(pickable.has('DEPT_A')).toBe(false)
+            expect(markedCalls().length).toBe(2)
+            expect(markedCalls().map((call) => call.params.page)).toEqual([1, 2])
+        })
+
+        // The page-by-page reads of the rows and of the marked ids answer one
+        // DHIS2 order; without it the two can overlap or skip, and a marked
+        // department or a whole department goes missing at random.
+        it('reads rows and marked ids in one order', async () => {
+            const { engine, organisationUnitCalls, markedCalls } = fakeEngine({
+                units: [{ id: 'u1', path: '/root/u1' }],
+                attributeId: 'attr1',
+                rowsByUnit: { u1: [unitRow('d1', 'DEPT_A')] },
+                markedByUnit: { u1: ['t1'] },
+            })
+            await loadOrgUnitRows(
+                engine as never, 'NEO_DEPARTMENT', ORG_UNIT_ROW_FIELDS, true
+            )
+            expect(organisationUnitCalls().length).toBeGreaterThan(0)
+            expect(markedCalls().length).toBeGreaterThan(0)
+            for (const call of [...organisationUnitCalls(), ...markedCalls()]) {
+                expect(call.params.order).toBe('id:asc')
+            }
         })
 
         it('marks nothing and reads no marked ids on an empty attribute list', async () => {
