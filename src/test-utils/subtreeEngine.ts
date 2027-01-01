@@ -25,8 +25,8 @@ export interface ReadFakes {
 // Knobs a test arms after the first load has landed, to hold or fail a
 // later row read: whether the toggle starts one at all is part of what the
 // tests hold the picker to. They count the row-page reads only; the
-// marked-ids and attribute reads answer at once or, when `failMarks` is
-// armed, fail at once.
+// attribute read always answers at once, and the marked-ids reads answer
+// at once or, when `failMarks` is armed, fail at once.
 export interface ReadControls {
     holdRowReadsAfter: number
     failRowReadsAfter: number

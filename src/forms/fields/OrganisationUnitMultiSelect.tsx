@@ -214,17 +214,61 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     const excludesTestUnits = (excludeGroupCodes ?? []).includes(
         TEST_UNITS_GROUP_CODE
     )
-    // The notice of dropped codes explains one reconciliation pass. Whether
-    // the changed exclusions drop anything only shows in the comparison
-    // below, and a notice held over from an earlier set would come back for
-    // a step that removed nothing — or leave the sentence of an emptied
-    // selection standing after the notice beside it went. Clear it first; the
-    // comparison effect that follows is flushed in the same effect pass and
-    // re-states it there when this pass drops, so the two updates batch and
-    // the cleared value is never a rendered state.
-    useEffect(() => {
+    // What the exclusion set decides beyond the test-data switch; the
+    // unavailable half of the notice stands on exactly this, because the
+    // switch alone cannot make a department it named pickable again.
+    const nonTestExclusionKey = (excludeGroupCodes ?? [])
+        .filter((code) => code !== TEST_UNITS_GROUP_CODE)
+        .join(',')
+    // Each half of the notice of dropped codes stands on its own reason and
+    // ends with it: switching the test-data exclusion ends the half naming
+    // test departments, changing what else is excluded ends the half naming
+    // unavailable departments, and a new read ends the whole notice — what
+    // counts as unavailable only shows once the new rows have landed, and
+    // the comparison effect below restates the notice from them. The reset
+    // runs during render, keeping the previous values in state so an
+    // interrupted render cannot strand a half-reset: the exclusion gate
+    // already hides a ended half at the commit, while the all-departments
+    // sentence beside the notice is gated on this state, and react-dom
+    // flushes passive effects synchronously only after discrete input — a
+    // commit from a router transition or the promise-scheduled read would
+    // otherwise paint a frame with the sentence alone.
+    const [noticeStep, setNoticeStep] = useState({
+        nonTestExclusionKey,
+        excludesTestUnits,
+        loading: rows === null,
+    })
+    if (noticeStep.loading !== (rows === null)) {
+        setNoticeStep({
+            nonTestExclusionKey,
+            excludesTestUnits,
+            loading: rows === null,
+        })
         setDropped(null)
-    }, [excludeKey])
+    } else if (
+        noticeStep.nonTestExclusionKey !== nonTestExclusionKey ||
+        noticeStep.excludesTestUnits !== excludesTestUnits
+    ) {
+        setNoticeStep({
+            nonTestExclusionKey,
+            excludesTestUnits,
+            loading: rows === null,
+        })
+        const keepTestUnit =
+            noticeStep.excludesTestUnits === excludesTestUnits
+        const keepUnavailable =
+            noticeStep.nonTestExclusionKey === nonTestExclusionKey
+        setDropped((previous) => {
+            if (previous === null) {
+                return null
+            }
+            const testUnit = keepTestUnit ? previous.testUnit : []
+            const unavailable = keepUnavailable ? previous.unavailable : []
+            return testUnit.length === 0 && unavailable.length === 0
+                ? null
+                : { testUnit, unavailable }
+        })
+    }
     useEffect(() => {
         if (rows === null) return
         const desired = desiredSelection(

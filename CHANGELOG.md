@@ -20,10 +20,10 @@ Unreleased until it is versioned.
   changes only when a translatable string does, and the pull-request checks fail when the committed
   template is not what the build wrote.
 - The report forms' department picker recognises test departments by asking for their ids — the
-  organisation units the `IsTestunit` attribute marks — and reads no attribute value. Every load
-  carries the marks, so the "Include test data" switch applies them at once and starts no read of
-  its own. The exclusion itself is unchanged: a test department is offered only while "Include test
-  data" is on.
+  organisation units the `IsTestunit` attribute marks — and reads no attribute value. The
+  departments group's load carries the marks, so the "Include test data" switch applies them at
+  once and starts no read of its own. The exclusion itself is unchanged: a test department is
+  offered only while "Include test data" is on.
 - The department picker accounts for every departure from the selection it was given: it says so when
   a selected department is left out because it holds test data or is no longer available, it names the
   account's missing organisation-unit assignment where the account holds no organisation unit at all,
