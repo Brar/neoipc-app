@@ -20,18 +20,22 @@ Unreleased until it is versioned.
   changes only when a translatable string does, and the pull-request checks fail when the committed
   template is not what the build wrote.
 - The report forms' department picker recognises test departments by asking for their ids — the
-  organisation units the `IsTestunit` attribute marks — and reads no attribute value. The exclusion
-  itself is unchanged: a test department is offered only while "Include test data" is on.
+  organisation units the `IsTestunit` attribute marks — and reads no attribute value. Every load
+  carries the marks, so the "Include test data" switch applies them at once and starts no read of
+  its own. The exclusion itself is unchanged: a test department is offered only while "Include test
+  data" is on.
 - The department picker accounts for every departure from the selection it was given: it says so when
   a selected department is left out because it holds test data or is no longer available, it names the
   account's missing organisation-unit assignment where the account holds no organisation unit at all,
   and it adds that an empty selection makes the report cover all departments — only beside a notice
-  naming what left the selection, and only while the form takes an empty selection for everything:
+  naming what left the selection, only while at least one department can still be picked, and only
+  while the form takes an empty selection for everything:
   the Validation Report's form always, the Reference Report's only while neither a saved dataset nor
   a chosen country narrows the report.
 - The department, hospital, and country pickers and the names of pre-selected units read the
-  account's capture-unit subtrees up to four at a time instead of one after another, and the pickers
-  of one form share a single `/api/me` read where each made its own.
+  account's capture-unit subtrees up to four at a time instead of one after another — a bound on
+  each picker's own reads, so a form holding several pickers can have the sum of theirs in flight —
+  and the pickers of one form share a single `/api/me` read where each made its own.
 
 ### Removed
 

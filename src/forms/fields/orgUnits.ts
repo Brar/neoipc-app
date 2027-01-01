@@ -83,9 +83,12 @@ interface MeResult {
 }
 
 /**
- * Subtree reads in flight at once. A form's pickers share one DHIS2
- * instance, and one account can hold hundreds of capture units; four
- * keeps a load quick without the app hammering the server.
+ * Subtree reads in flight at once within one {@link loadOrgUnitRows} call —
+ * the bound of one picker, not of the form around it: pickers of one form
+ * share only the `/api/me` read, so a form holding several pickers can have
+ * the sum of their reads in flight on one DHIS2 instance. One account can
+ * hold hundreds of capture units; four keeps a load quick without the app
+ * hammering the server.
  */
 const SUBTREE_READ_CONCURRENCY = 4
 
