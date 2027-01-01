@@ -11,7 +11,7 @@ export const languageSubtag = (tag: string | null | undefined): string =>
  * The `locale` a report request carries, where `''` sends none. A language
  * the user picked is sent as it is. With the field blank, it is the base
  * subtag of `appLanguage` (the app's `i18n.language`, which
- * `applyAppLanguage()` sets from the account's DHIS2 settings) when the
+ * `keepAppLanguage()` sets from the account's DHIS2 settings) when the
  * report's locale list `available` contains it, and English when it does
  * not. With the list unknown (`null`), a blank field stays blank, so the
  * request carries no language and the service chooses one from the browser's

@@ -2,7 +2,13 @@ import { readdirSync } from 'fs'
 import { join } from 'path'
 import i18n from '@dhis2/d2-i18n'
 import '../locales'
-import { applyAppLanguage, languageTag, resolveAppLanguage } from './appLanguage'
+import {
+    chosenDatabaseLocale,
+    keepAppLanguage,
+    languageTag,
+    releaseAppLanguage,
+    resolveAppLanguage,
+} from './appLanguage'
 
 const root = document.documentElement
 
@@ -15,6 +21,8 @@ describe('languageTag', () => {
         ['de-AT', 'de-AT'],
         ['iw', 'he'],
         ['iw_IL', 'he-IL'],
+        ['in_ID', 'id-ID'],
+        ['ji', 'yi'],
         ['', null],
         [null, null],
         [undefined, null],
@@ -24,16 +32,49 @@ describe('languageTag', () => {
     })
 })
 
+// NEOIPC-COMPAT(unset-database-language): see appLanguage.ts.
+describe('chosenDatabaseLocale', () => {
+    it.each([
+        [2, 40],
+        [2, 41],
+    ])('takes "en" on DHIS2 %i.%i as chosen', (major, minor) => {
+        expect(chosenDatabaseLocale('en', { major, minor })).toBe('en')
+    })
+
+    it.each([
+        ['2.42', { major: 2, minor: 42 }],
+        ['2.43', { major: 2, minor: 43 }],
+        // The app platform leaves out a part of the version that it reads as 0.
+        ['43.0', { major: 43, minor: undefined }],
+        ['a version of another kind', { major: 41, minor: 2 }],
+        ['an unknown version', undefined],
+    ])('takes "en" on %s as none', (_, serverVersion) => {
+        expect(chosenDatabaseLocale('en', serverVersion)).toBeNull()
+    })
+
+    it.each([
+        ['de', 'de'],
+        ['en_GB', 'en_GB'],
+        ['en_US', 'en_US'],
+        [null, null],
+        [undefined, null],
+    ])('takes %p as %p on every version', (answered, chosen) => {
+        for (const minor of [40, 41, 42, 43]) {
+            expect(chosenDatabaseLocale(answered, { major: 2, minor })).toBe(chosen)
+        }
+    })
+})
+
 describe('resolveAppLanguage', () => {
     it.each([
         // The database language wins over an interface language the app has as well.
         ['de', 'fr', 'de'],
         ['uk_UA', 'en', 'uk-UA'],
-        // None set, as DHIS2 2.40 and 2.41 answer it.
+        ['en', 'fr', 'en'],
+        ['en_GB', 'fr', 'en-GB'],
+        // None set.
         [null, 'fr', 'fr'],
         [undefined, 'es-AR', 'es-AR'],
-        // From DHIS2 2.42 on, none set reads as English, like the names of its forms.
-        ['en', 'fr', 'en'],
         // The app has no Portuguese and no Arabic, though DHIS2's components have both.
         ['pt_BR', 'fr', 'fr'],
         ['pt', 'ar', 'en'],
@@ -54,16 +95,24 @@ describe('resolveAppLanguage', () => {
     })
 })
 
-describe('applyAppLanguage', () => {
+describe('keepAppLanguage', () => {
+    /** What the app platform does before it renders the app, in its order. */
+    const platformSetsLanguage = (language: string): void => {
+        i18n.changeLanguage(language)
+        root.setAttribute('dir', 'ltr')
+        root.setAttribute('lang', language)
+    }
+
     beforeAll(() => {
-        // As the app platform sets it before it renders the app.
         i18n.setDefaultNamespace('default')
     })
 
     beforeEach(() => {
-        i18n.changeLanguage('fr')
-        root.setAttribute('lang', 'fr')
-        root.setAttribute('dir', 'ltr')
+        platformSetsLanguage('fr')
+    })
+
+    afterEach(() => {
+        releaseAppLanguage()
     })
 
     afterAll(() => {
@@ -80,7 +129,7 @@ describe('applyAppLanguage', () => {
     ])(
         'has the app speak the database language %p, with the document following it',
         (database, catalogue, lang, dir) => {
-            applyAppLanguage(database)
+            keepAppLanguage(database)
 
             const text = i18n.t('Report language')
             expect(text).not.toBe('Report language')
@@ -89,4 +138,39 @@ describe('applyAppLanguage', () => {
             expect(root.getAttribute('dir')).toBe(dir)
         }
     )
+
+    it('takes the language back whenever the platform sets its own, until released', async () => {
+        const setLanguages: string[] = []
+        const record = (language: string): void => {
+            setLanguages.push(language)
+        }
+        keepAppLanguage('he')
+        i18n.on('languageChanged', record)
+        try {
+            for (let time = 0; time < 2; time++) {
+                platformSetsLanguage('fr')
+                await Promise.resolve()
+                expect(root.getAttribute('lang')).toBe('he')
+                expect(root.getAttribute('dir')).toBe('rtl')
+            }
+
+            releaseAppLanguage()
+            platformSetsLanguage('fr')
+            await Promise.resolve()
+            expect(root.getAttribute('lang')).toBe('fr')
+        } finally {
+            i18n.off('languageChanged', record)
+        }
+        expect(setLanguages).toEqual(['fr', 'he', 'fr', 'he', 'fr'])
+    })
+
+    it('keeps the last language it was given', async () => {
+        keepAppLanguage('he')
+        keepAppLanguage('de')
+        await Promise.resolve()
+
+        expect(i18n.language).toBe('de')
+        expect(root.getAttribute('lang')).toBe('de')
+        expect(root.getAttribute('dir')).toBe('ltr')
+    })
 })

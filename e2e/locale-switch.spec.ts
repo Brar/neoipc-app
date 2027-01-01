@@ -51,4 +51,20 @@ test.describe('language switch', () => {
             page.getByRole('menuitem', { name: 'Partner-Auswertung' })
         ).toBeVisible()
     })
+
+    // NEOIPC-COMPAT(unset-database-language): see src/language/appLanguage.ts.
+    // DHIS2 2.42 and later answer "en" here, where 2.40 and 2.41 answer none.
+    test('the interface language counts where no database language is set', async ({
+        page,
+        request,
+    }) => {
+        await clearLocale(request, 'keyDbLocale')
+        await setLocale(request, 'keyUiLocale', 'fr')
+        await gotoApp(page, '/reports/partner')
+
+        await expect(page.locator('html')).toHaveAttribute('lang', 'fr')
+        await expect(
+            page.getByRole('menuitem', { name: 'Partner Report' })
+        ).toHaveCount(0)
+    })
 })

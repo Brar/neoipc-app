@@ -9,27 +9,47 @@ import i18n from '@dhis2/d2-i18n'
 const OWN_TEXT = '__MANIFEST_APP_TITLE_Application title'
 
 /**
- * Codes that Java up to version 16 writes for three languages in place of
- * their current ones, and with it DHIS2 2.40.
- */
-const WITHDRAWN_CODES: Readonly<Record<string, string>> = { iw: 'he', in: 'id', ji: 'yi' }
-
-/**
  * The BCP 47 tag of a locale as DHIS2 writes it, `uk-UA` for `uk_UA`, or
  * `null` where none is set or it is no locale. DHIS2 writes a locale as
  * Java's `Locale.toString()` does, language, region, and script; a tag that
- * is one already stays as it is.
+ * is one already stays as it is. `Intl.Locale` puts the current codes in place
+ * of the withdrawn `iw`, `in`, and `ji`, which Java up to version 16, and with
+ * it DHIS2 2.40, writes for Hebrew, Indonesian, and Yiddish.
  */
 export const languageTag = (locale: string | null | undefined): string | null => {
     const [language, region, script] = (locale ?? '').split('_')
-    const tag = [WITHDRAWN_CODES[language] ?? language, script?.replace('#', ''), region]
-        .filter(Boolean)
-        .join('-')
+    const tag = [language, script?.replace('#', ''), region].filter(Boolean).join('-')
     try {
         return new Intl.Locale(tag).toString()
     } catch {
         return null
     }
+}
+
+/**
+ * The database language that `/api/me` answers with, or `null` where it does
+ * not tell that one has been chosen.
+ *
+ * NEOIPC-COMPAT(unset-database-language): where neither the account nor the
+ * instance has a database language, DHIS2 2.40 and 2.41 leave it out, and from
+ * 2.42 on it answers `en`, as for an account that has chosen English
+ * (DHIS2-22424).
+ * So `en` counts as chosen on 2.40 and 2.41 alone. On any other version, and
+ * where the version is not known, it counts as none, so that an account
+ * without a database language keeps its interface language. `en_GB` and
+ * `en_US` are always somebody's choice.
+ * Goes once every DHIS2 that serves the app answers
+ * `/api/userSettings?key=keyDbLocale&useFallback=false` with `null` for an
+ * account without one, and the app asks there whether `en` was chosen:
+ * `/api/me` does not tell.
+ */
+export const chosenDatabaseLocale = (
+    answered: string | null | undefined,
+    serverVersion: { major?: number; minor?: number } | undefined
+): string | null => {
+    const tellsNoneFromEnglish =
+        serverVersion?.major === 2 && (serverVersion.minor === 40 || serverVersion.minor === 41)
+    return answered === 'en' && !tellsNoneFromEnglish ? null : answered ?? null
 }
 
 /** Whether the app has texts in the language of `tag`, with its region or without. */
@@ -55,14 +75,41 @@ export const resolveAppLanguage = (
         .find((tag): tag is string => tag !== null && hasOwnTexts(tag)) ?? 'en'
 
 /**
- * Has the app speak the language that {@link resolveAppLanguage} finds, with
- * the document's language and writing direction following it. The app
- * platform has set all three from the interface language by the time it
- * renders the app, so this runs before the app shows its first text.
+ * The language the app keeps, or `null` while it keeps none. There is one for
+ * the whole app: two keepers of different languages would take the language
+ * from each other without end.
  */
-export const applyAppLanguage = (databaseLocale: string | null | undefined): void => {
-    const language = resolveAppLanguage(databaseLocale, i18n.language)
-    i18n.changeLanguage(language)
-    document.documentElement.setAttribute('lang', language)
-    document.documentElement.setAttribute('dir', i18n.dir(language))
+let keptLanguage: string | null = null
+
+const speakKeptLanguage = (): void => {
+    if (keptLanguage === null) return
+    i18n.changeLanguage(keptLanguage)
+    document.documentElement.setAttribute('lang', keptLanguage)
+    document.documentElement.setAttribute('dir', i18n.dir(keptLanguage))
+}
+
+// The microtask lets the app platform finish: it sets the document's language
+// and direction right after i18next has told of the change.
+i18n.on('languageChanged', (language: string) => {
+    if (keptLanguage !== null && language !== keptLanguage) queueMicrotask(speakKeptLanguage)
+})
+
+/**
+ * Has the app speak the language that {@link resolveAppLanguage} finds, with
+ * the document's language and writing direction following it, until
+ * {@link releaseAppLanguage} is called.
+ *
+ * The app platform has set all three from the interface language by the time
+ * it renders the app. From DHIS2 2.43 on it sets them once more when its query
+ * for custom translations answers, which can be after this call, and the app
+ * then takes its language back.
+ */
+export const keepAppLanguage = (databaseLocale: string | null | undefined): void => {
+    keptLanguage = resolveAppLanguage(databaseLocale, i18n.language)
+    speakKeptLanguage()
+}
+
+/** Leaves the language to the app platform from now on. */
+export const releaseAppLanguage = (): void => {
+    keptLanguage = null
 }

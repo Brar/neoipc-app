@@ -23,7 +23,11 @@ import {
 import { NeoipcReportingError } from './api/neoipcReporting'
 import { loadReferenceDataSets } from './api/referenceData'
 import LiveRegion from './components/LiveRegion'
-import { applyAppLanguage } from './language/appLanguage'
+import {
+    chosenDatabaseLocale,
+    keepAppLanguage,
+    releaseAppLanguage,
+} from './language/appLanguage'
 import './render/report-theme.css'
 import './shell/headerBar.css'
 import AppShell from './shell/AppShell'
@@ -31,8 +35,8 @@ import AppShell from './shell/AppShell'
 interface MeQueryResult {
     /**
      * The account with its settings. `keyDbLocale` is its database language,
-     * or the instance's where the account has none. With neither, DHIS2 2.40
-     * and 2.41 answer `null` or leave it out, and from 2.42 on `en`.
+     * or the instance's where the account has none; `chosenDatabaseLocale()`
+     * reads what DHIS2 answers where neither has one.
      */
     me: MeData & { settings?: { keyDbLocale?: string | null } }
 }
@@ -45,7 +49,7 @@ const meQuery = {
 }
 
 const App: FC = () => {
-    const { baseUrl } = useConfig()
+    const { baseUrl, serverVersion } = useConfig()
     const {
         loading: meLoading,
         error: meError,
@@ -88,19 +92,22 @@ const App: FC = () => {
         }
     }, [reloadReferenceDataSets])
 
-    // The language is settled while the loader turns: nothing renders a text
-    // again once it stands. Without an account there is none to settle, and
-    // the error shows in the app platform's language.
+    // The loader turns until the app speaks its language, so that no text
+    // shows in the app platform's language first. Without an account there is
+    // no language to settle, and the error shows in the platform's.
     const [languageSettled, setLanguageSettled] = useState(false)
+    const databaseLocale =
+        meData && chosenDatabaseLocale(meData.me.settings?.keyDbLocale, serverVersion)
     useEffect(() => {
-        if (!meData) return
-        applyAppLanguage(meData.me.settings?.keyDbLocale)
+        if (databaseLocale === undefined) return
+        keepAppLanguage(databaseLocale)
         setLanguageSettled(true)
-    }, [meData])
+        return releaseAppLanguage
+    }, [databaseLocale])
 
     const loading =
         meLoading ||
-        (meData !== undefined && !languageSettled) ||
+        (databaseLocale !== undefined && !languageSettled) ||
         (referenceDataSets === null && refDataError === null)
     const error = meError ?? refDataError
 

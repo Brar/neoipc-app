@@ -31,17 +31,16 @@ that system for the people who take part in it.
   actually do, driven by the custom DHIS2 authorities `F_NEOIPC_REPORT` and
   `F_NEOIPC_ADMIN`, and the organisation-unit picker is scoped to each user's own
   hierarchy.
-- **Localization** following the DHIS2 user-interface locale, with catalogues for the nine
-  languages the rest of the project targets — Afrikaans, German, Greek, Spanish, Estonian,
-  French, Italian, Nepali and Turkish. The plumbing works end to end; the catalogues
-  themselves are nearly empty so far, so the interface is in practice still English. See
-  [Contributing](#contributing).
+- **Localization** in the account's DHIS2 database language, which DHIS2's data entry forms
+  follow as well, and in its interface language where no database language is set or the app
+  lacks it. The catalogues in [`i18n/`](i18n/) are translated, most of them by a machine whose
+  drafts wait for a reviewer. See [Contributing](#contributing).
 
 **DHIS2 versions.** The app declares a floor of **2.40** and is exercised end-to-end against **2.40**
-and **2.41**. It does **not** currently work on **2.42 or later**: login succeeds but the app shell
-never mounts, so the navigation never appears — 42 of 45 end-to-end specs fail that way on 2.42.5.1,
-identically across all three browser engines. The cause is not yet established, so treat 2.42+ as
-unsupported rather than untested.
+and **2.41**. From **2.42** on, DHIS2 opens an installed app in a frame of its global shell, where the
+end-to-end suite, which looks for the app in the page itself, does not find it, so nearly every spec
+fails there. The app itself starts in that frame, and its navigation and forms open, seen on 2.43.3
+without any records. Nothing beyond that is tested, so treat 2.42+ as untested.
 
 ## Installing a release
 
@@ -113,8 +112,9 @@ worth raising an issue before a larger change.
 
 **Translations are the most useful thing an outside contributor can offer right now**, and they
 go through [Weblate](https://hosted.weblate.org/projects/neoipc/neoipc-app/) rather than through
-this repository. No git knowledge is needed, and the app's interface is very nearly untranslated
-in every language, so filling one in is a genuinely valuable, self-contained contribution.
+this repository. No git knowledge is needed. Most translations are machine drafts that nobody who
+speaks the language has read yet, so reviewing one, or adding a language, is a genuinely valuable,
+self-contained contribution.
 
 Please do **not** edit `i18n/*.po` here and open a pull request. Weblate is the only writer of
 those files: it commits translations back itself, so a change made here is either overwritten or

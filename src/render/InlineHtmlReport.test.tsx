@@ -1,7 +1,7 @@
 import React, { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
-import InlineHtmlReport from './InlineHtmlReport'
+import InlineHtmlReport, { REPORT_CONTAINER_ID } from './InlineHtmlReport'
 
 // Jest 27 ignores the `exports` map through which KaTeX publishes its
 // auto-render entry point; typesetting the report's math is not what these
@@ -97,6 +97,12 @@ describe('InlineHtmlReport', () => {
         })
         return event.defaultPrevented
     }
+
+    // The report can be in another language than the app, which may run the
+    // other way; jsdom lays no text out, so the attribute is what it can tell.
+    it('takes the writing direction from the report rather than from the app', () => {
+        expect(element(REPORT_CONTAINER_ID).getAttribute('dir')).toBe('auto')
+    })
 
     it('keeps the report on screen when a reference to a place in it is followed', async () => {
         act(() => element('to-details').click())
