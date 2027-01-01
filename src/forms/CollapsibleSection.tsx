@@ -1,3 +1,4 @@
+import i18n from '@dhis2/d2-i18n'
 import { Card } from '@dhis2/ui'
 import React, { FC, ReactNode, useState } from 'react'
 
@@ -48,11 +49,11 @@ const CollapsibleSection: FC<CollapsibleSectionProps> = ({
                     font: 'inherit',
                     fontSize: '1.1em',
                     fontWeight: 600,
-                    textAlign: 'left',
+                    textAlign: 'start',
                 }}
             >
                 <span>{title}</span>
-                <span aria-hidden>{open ? '▾' : '▸'}</span>
+                <span aria-hidden>{open ? '▾' : i18n.dir() === 'rtl' ? '◂' : '▸'}</span>
             </button>
             {open && <div>{children}</div>}
         </Card>

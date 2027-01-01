@@ -82,7 +82,7 @@ const ReferenceDataSelect: FC<ReferenceDataSelectProps> = ({
     const countries = useMemo(
         () =>
             unique(datasets.flatMap((d) => d.countries ?? [])).sort((a, b) =>
-                countryLabel(a).localeCompare(countryLabel(b))
+                countryLabel(a).localeCompare(countryLabel(b), i18n.language)
             ),
         // countryNames feeds the sort order via countryLabel.
         [datasets, countryNames]

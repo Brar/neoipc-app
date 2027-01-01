@@ -5,8 +5,8 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1)\n"
-"POT-Creation-Date: 2026-12-26T09:53:29.334Z\n"
-"PO-Revision-Date: 2026-12-26T09:53:29.334Z\n"
+"POT-Creation-Date: 2027-01-01T11:51:43.791Z\n"
+"PO-Revision-Date: 2027-01-01T11:51:43.791Z\n"
 
 msgid "Upload"
 msgstr "Upload"
@@ -289,6 +289,12 @@ msgstr "Gestational age (weeks)"
 msgid "Include non-core patients"
 msgstr "Include non-core patients"
 
+msgid "No reference datasets"
+msgstr "No reference datasets"
+
+msgid "No saved reference datasets are available yet."
+msgstr "No saved reference datasets are available yet."
+
 msgid "Benchmark dataset"
 msgstr "Benchmark dataset"
 
@@ -320,12 +326,6 @@ msgstr ""
 "No dataset matched your cohort and country exactly; the closest available "
 "was chosen. Switch to manual selection to override."
 
-msgid "No reference datasets"
-msgstr "No reference datasets"
-
-msgid "No saved reference datasets are available yet."
-msgstr "No saved reference datasets are available yet."
-
 msgid "Confidence intervals"
 msgstr "Confidence intervals"
 
@@ -345,14 +345,14 @@ msgid "Report language"
 msgstr "Report language"
 
 msgid ""
-"Leave blank to use your DHIS2 interface language if the report is available "
-"in it, and English otherwise."
+"Leave blank to use this app's language if the report is available in it, "
+"and English otherwise."
 msgstr ""
-"Leave blank to use your DHIS2 interface language if the report is available "
-"in it, and English otherwise."
+"Leave blank to use this app's language if the report is available in it, "
+"and English otherwise."
 
-msgid "(interface language if available, otherwise English)"
-msgstr "(interface language if available, otherwise English)"
+msgid "(this app's language if available, otherwise English)"
+msgstr "(this app's language if available, otherwise English)"
 
 msgid "Upload partner data file (JSON)"
 msgstr "Upload partner data file (JSON)"

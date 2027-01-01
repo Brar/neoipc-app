@@ -13,7 +13,7 @@
 }
 
 .leftNav {
-    border-right: 1px solid var(--colors-grey300);
+    border-inline-end: 1px solid var(--colors-grey300);
     padding: var(--spacers-dp16) 0;
     overflow-y: auto;
 }
@@ -56,14 +56,14 @@
     }
 
     /*
-     * Compact toggle overlaid at the top-left, taken out of the content flow
+     * Compact toggle overlaid at the top, on the side where a line begins, taken out of the content flow
      * so it reserves only its own height (not a full grid row) uniformly on
      * every page.
      */
     .hamburger {
         position: absolute;
         top: var(--spacers-dp8);
-        left: var(--spacers-dp8);
+        inset-inline-start: var(--spacers-dp8);
         z-index: 5;
         display: inline-flex;
         align-items: center;
@@ -95,18 +95,22 @@
         position: absolute;
         top: 0;
         bottom: 0;
-        left: 0;
+        inset-inline-start: 0;
         width: 256px;
         max-width: 80vw;
         z-index: 1001;
         background: var(--colors-white);
-        border-right: 1px solid var(--colors-grey300);
+        border-inline-end: 1px solid var(--colors-grey300);
         transform: translateX(-100%);
         /* Hide the closed drawer from tab order and the a11y tree (React 18 has no
          * native `inert`). The visibility flip is delayed 0.2s so it lands after
          * the slide-out finishes; .leftNavOpen flips it back immediately. */
         visibility: hidden;
         transition: transform 0.2s ease, visibility 0s linear 0.2s;
+    }
+
+    :global([dir='rtl']) .leftNav:not(.leftNavOpen) {
+        transform: translateX(100%);
     }
 
     .leftNavOpen {

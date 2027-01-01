@@ -1,3 +1,4 @@
+import i18n from '@dhis2/d2-i18n'
 import { CalendarInput } from '@dhis2/ui'
 import React, { FC } from 'react'
 
@@ -21,7 +22,9 @@ interface DateFieldProps {
  * (`ReportingPeriodFrom`, `ReportingPeriodTo`, etc.). Wraps
  * `@dhis2/ui`'s `CalendarInput` which calls `onDateSelect` with
  * `null` for "cleared" or `{ calendarDateString: 'YYYY-MM-DD' }` for
- * a selection — we normalize both to a plain string.
+ * a selection — we normalize both to a plain string. The calendar takes the
+ * app's language, and with it its writing direction; without a `locale` it
+ * would take the browser's language and always run from left to right.
  */
 const DateField: FC<DateFieldProps> = ({
     name,
@@ -39,6 +42,7 @@ const DateField: FC<DateFieldProps> = ({
         label={label}
         helpText={helpText}
         calendar="gregory"
+        locale={i18n.language}
         format="YYYY-MM-DD"
         clearable
         date={value}

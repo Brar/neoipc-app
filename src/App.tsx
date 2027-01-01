@@ -3,7 +3,7 @@ import i18n from '@dhis2/d2-i18n'
 // Register the app's generated translation bundles into the shared i18n
 // instance. Without this side-effect import the bundles are never included in
 // the build, so `i18n.t` returns the key and the UI stays English regardless of
-// the user's DHIS2 locale.
+// the user's language.
 // eslint-disable-next-line import/order
 import './locales'
 import {
@@ -23,23 +23,33 @@ import {
 import { NeoipcReportingError } from './api/neoipcReporting'
 import { loadReferenceDataSets } from './api/referenceData'
 import LiveRegion from './components/LiveRegion'
+import {
+    chosenDatabaseLocale,
+    keepAppLanguage,
+    releaseAppLanguage,
+} from './language/appLanguage'
 import './render/report-theme.css'
 import './shell/headerBar.css'
 import AppShell from './shell/AppShell'
 
 interface MeQueryResult {
-    me: MeData
+    /**
+     * The account with its settings. `keyDbLocale` is its database language,
+     * or the instance's where the account has none; `chosenDatabaseLocale()`
+     * reads what DHIS2 answers where neither has one.
+     */
+    me: MeData & { settings?: { keyDbLocale?: string | null } }
 }
 
 const meQuery = {
     me: {
         resource: 'me',
-        params: { fields: 'id,authorities' },
+        params: { fields: 'id,authorities,settings' },
     },
 }
 
 const App: FC = () => {
-    const { baseUrl } = useConfig()
+    const { baseUrl, serverVersion } = useConfig()
     const {
         loading: meLoading,
         error: meError,
@@ -82,7 +92,23 @@ const App: FC = () => {
         }
     }, [reloadReferenceDataSets])
 
-    const loading = meLoading || (referenceDataSets === null && refDataError === null)
+    // The loader turns until the app speaks its language, so that no text
+    // shows in the app platform's language first. Without an account there is
+    // no language to settle, and the error shows in the platform's.
+    const [languageSettled, setLanguageSettled] = useState(false)
+    const databaseLocale =
+        meData && chosenDatabaseLocale(meData.me.settings?.keyDbLocale, serverVersion)
+    useEffect(() => {
+        if (databaseLocale === undefined) return
+        keepAppLanguage(databaseLocale)
+        setLanguageSettled(true)
+        return releaseAppLanguage
+    }, [databaseLocale])
+
+    const loading =
+        meLoading ||
+        (databaseLocale !== undefined && !languageSettled) ||
+        (referenceDataSets === null && refDataError === null)
     const error = meError ?? refDataError
 
     return (
