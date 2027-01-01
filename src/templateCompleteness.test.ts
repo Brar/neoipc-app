@@ -14,7 +14,12 @@ import ts from 'typescript'
 //
 // This test re-reads the sources with the TypeScript parser and asks the
 // template for every text it finds, so a dropped string fails the suite
-// instead of reaching translators as an absent message.
+// instead of reaching translators as an absent message. Two kinds of text
+// pass it over. A call reached under any other name than `i18n` or
+// `i18next` goes on missing, for those are the two names its parser
+// watches. So does a text the call does not pass as a single string — one
+// joined from pieces or chosen by a condition —: this test asks the
+// template only for what it can match to one literal.
 const REPO_ROOT = join(__dirname, '..')
 const POT_PATH = join(REPO_ROOT, 'i18n', 'en.pot')
 const SOURCE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx']
@@ -99,6 +104,43 @@ const templateTexts = (): Set<string> => {
     return new Set(JSON.parse(out) as string[])
 }
 
+// Lines that begin with `//` or `/*` between JSX elements are not comments:
+// the parser reads them as JSX text, React renders them, and a screen reader
+// reads them out. A real comment between elements sits in braces
+// (`{/* … */}`), which the parser reports as an expression, never as text.
+// This test asks every `.tsx` source for text between elements that opens a
+// line like a comment — a mistake no build step and no type check notices.
+const commentLikeJsxText = (file: string): { line: number }[] => {
+    const text = readFileSync(file, 'utf8')
+    const source = ts.createSourceFile(
+        file,
+        text,
+        ts.ScriptTarget.Latest,
+        true
+    )
+    const lines = text.split('\n')
+    const found: { line: number }[] = []
+    const lineOf = (position: number): number =>
+        source.getLineAndCharacterOfPosition(position).line
+    const visit = (node: ts.Node): void => {
+        if (ts.isJsxText(node) && node.getText(source).trim() !== '') {
+            for (
+                let line = lineOf(node.getStart(source));
+                line <= lineOf(node.end - 1);
+                line++
+            ) {
+                const trimmed = lines[line].trim()
+                if (trimmed.startsWith('//') || trimmed.startsWith('/*')) {
+                    found.push({ line: line + 1 })
+                }
+            }
+        }
+        ts.forEachChild(node, visit)
+    }
+    visit(source)
+    return found
+}
+
 describe('the translation template', () => {
     it('holds every text the sources ask i18n.t to translate', () => {
         const inTemplate = templateTexts()
@@ -115,6 +157,27 @@ describe('the translation template', () => {
                 `${missing.length} text(s) asked for with i18n.t are missing from i18n/en.pot:\n` +
                     missing
                         .map(({ file, line, text }) => `${file}:${line}: ${text}`)
+                        .join('\n')
+            )
+        }
+    })
+})
+
+describe('the JSX sources', () => {
+    it('hold no comment-looking text between elements', () => {
+        const offenders = sourceFiles(__dirname)
+            .filter((file) => file.endsWith('.tsx'))
+            .flatMap((file) =>
+                commentLikeJsxText(file).map(({ line }) => ({
+                    file: relative(REPO_ROOT, file),
+                    line,
+                }))
+            )
+        if (offenders.length > 0) {
+            throw new Error(
+                `${offenders.length} line(s) between JSX elements open with // or /* and are rendered as text:\n` +
+                    offenders
+                        .map(({ file, line }) => `${file}:${line}`)
                         .join('\n')
             )
         }

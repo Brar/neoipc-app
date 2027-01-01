@@ -217,4 +217,35 @@ describe('ValidationReportForm with the real department picker', () => {
             settleAfterExcluding: true,
         })
     })
+
+    // The sentence about covering all departments stands, by the changelog
+    // and the comment on its condition, only beside a notice that explains
+    // why the selection went empty. Picking the marked department, excluding
+    // it and including test data again: with the notice gone there must be no
+    // sentence left standing alone.
+    it('leaves no lone all-departments sentence once its notice is gone', async () => {
+        installEngine()
+        renderForm()
+        await settle()
+
+        openMoreOptions()
+        click(testDataSource())
+        await settle()
+
+        await selectMarkedDepartment()
+        click(testDataSource())
+        await settle()
+        expect(host.textContent).toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+        expect(host.textContent).toContain(
+            'No longer selected, because test data are not included'
+        )
+
+        click(testDataSource())
+        await settle()
+        expect(host.textContent).not.toContain(
+            'No department is selected now, so the report covers all of them.'
+        )
+    })
 })

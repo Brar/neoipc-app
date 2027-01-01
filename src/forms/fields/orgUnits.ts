@@ -306,15 +306,15 @@ export interface OrgUnitLoad {
  * `pageCount` comes back with the first page — and join the answers by
  * UID in capture-unit order.
  *
- * When `fetchTestUnitMarks` is set — the pickers set it on every load, so
- * the "Include test data" switch applies marks it already holds and starts
- * no read of its own, even in a picker whose account never excludes test
- * units — the test departments are looked
- * up the way neoipcr does: the `IsTestunit` attribute's id once, then a
- * per-capture-unit read of the ids carrying it as true, and a row whose id
- * comes back is flagged `testUnitMarked`. An empty attribute list marks
- * nothing and makes no marked read, so group membership alone decides; a
- * failed read rejects the whole load like any other.
+ * When `fetchTestUnitMarks` is set — the picker of the departments group
+ * sets it on every load, so the "Include test data" switch applies marks it
+ * already holds and starts no read of its own, while a picker of another
+ * group asks for none because it could not apply them — the test departments
+ * are looked up the way neoipcr does: the `IsTestunit` attribute's id once,
+ * then a per-capture-unit read of the ids carrying it as true, and a row
+ * whose id comes back is flagged `testUnitMarked`. An empty attribute list
+ * marks nothing and makes no marked read, so group membership alone decides;
+ * a failed read rejects the whole load like any other.
  *
  * Every request carries the capture unit's own `path:like:` filter:
  * **which org units take part in NeoIPC is not every account's business**,

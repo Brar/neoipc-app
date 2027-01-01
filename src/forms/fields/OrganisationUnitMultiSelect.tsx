@@ -2,7 +2,10 @@ import { useDataEngine } from '@dhis2/app-runtime'
 import i18n from '@dhis2/d2-i18n'
 import { MultiSelectField, MultiSelectOption, NoticeBox } from '@dhis2/ui'
 import React, { FC, useEffect, useRef, useState } from 'react'
-import { TEST_UNITS_GROUP_CODE } from '../../config/dhis2Constants'
+import {
+    DEPARTMENT_GROUP_CODE,
+    TEST_UNITS_GROUP_CODE,
+} from '../../config/dhis2Constants'
 import LiveRegion from '../../components/LiveRegion'
 import styles from '../formLayout.module.css'
 import {
@@ -29,7 +32,8 @@ interface OrganisationUnitMultiSelectProps {
      * row belonging to any of these groups is dropped from the list and
      * reconciled out of the current selection; holding `TEST_UNITS` also
      * drops the test departments (the ids the `IsTestunit` attribute
-     * marks, read with every load so the switch applies marks it already
+     * marks, read with the load of the departments group — the group
+     * this picker is meant for — so the switch applies marks it already
      * holds, see {@link pickableCodeSet}), which neoipcr treats as test
      * units exactly like group members. The report forms pass
      * `TEST_UNITS` on their department picker unless "Include test data"
@@ -165,7 +169,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         setCaptureUnitsRead(0)
         setDropped(null)
 
-        loadOrgUnitRows(engine, groupCode, ORG_UNIT_ROW_FIELDS, true)
+        loadOrgUnitRows(
+            engine,
+            groupCode,
+            ORG_UNIT_ROW_FIELDS,
+            groupCode === DEPARTMENT_GROUP_CODE
+        )
             .then((load) => {
                 if (!cancelled) {
                     setRows(load.rows)
@@ -184,11 +193,14 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         return () => {
             cancelled = true
         }
-        // The marks are read with every load, not only while the exclusion
-        // asks for them: the toggle must apply marks it already holds, so
-        // excluding test units starts no read of its own. A read held or
-        // failed on the toggle would otherwise leave the form holding a test
-        // department the choice beside it excludes.
+        // Only the departments group's load reads the test-unit marks, and
+        // reads them at once rather than on the exclusion's demand: the
+        // toggle must apply marks it already holds, so excluding test units
+        // starts no read of its own, and a read held or failed on the toggle
+        // would leave the form holding a test department the choice beside
+        // it excludes. A picker of another group cannot apply the marks, so
+        // it asks for none: a failing marks read then costs that picker
+        // nothing.
     }, [engine, groupCode])
 
     // Keep the parent's selection ⊆ the pickable options once the list has
@@ -202,6 +214,17 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     const excludesTestUnits = (excludeGroupCodes ?? []).includes(
         TEST_UNITS_GROUP_CODE
     )
+    // The notice of dropped codes explains one reconciliation pass. Whether
+    // the changed exclusions drop anything only shows in the comparison
+    // below, and a notice held over from an earlier set would come back for
+    // a step that removed nothing — or leave the sentence of an emptied
+    // selection standing after the notice beside it went. Clear it first; the
+    // comparison effect that follows is flushed in the same effect pass and
+    // re-states it there when this pass drops, so the two updates batch and
+    // the cleared value is never a rendered state.
+    useEffect(() => {
+        setDropped(null)
+    }, [excludeKey])
     useEffect(() => {
         if (rows === null) return
         const desired = desiredSelection(
@@ -267,7 +290,9 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                     ? `${row.parent.displayName} — ${row.displayName}`
                     : row.displayName,
         }))
-        .sort((a, b) => a.label.localeCompare(b.label))
+        // The app's language decides the collation: without the third
+        // argument, the browser's own language orders the departments.
+        .sort((a, b) => a.label.localeCompare(b.label, i18n.language))
 
     // Decided only once the rows are in: while loading, `pickableCodes` is empty
     // and the picker would flash before collapsing.
@@ -360,10 +385,11 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                                     )}
                                 </NoticeBox>
                             )}
-                        // Only while at least one department can be picked:
-                        // where none can, the empty selection is not the
-                        // user's free choice, and the sentence beside it
-                        // already says why nothing can be picked.
+                        {/* Only while at least one department can be
+                            picked: where none can, the empty selection is
+                            not the user's free choice, and the sentence
+                            beside it already says why nothing can be
+                            picked. */}
                         {dropped !== null &&
                             emptyMeansAll &&
                             selectedCodes.length === 0 &&

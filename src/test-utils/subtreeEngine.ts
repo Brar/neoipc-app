@@ -18,13 +18,15 @@ export interface ReadFakes {
     attributeId?: string | null
     // The org-unit ids each subtree's marked-ids read answers with.
     markedByUnit?: Record<string, string[]>
+    // Refuse every marked-ids read, as a failing lookup does.
+    failMarks?: boolean
 }
 
 // Knobs a test arms after the first load has landed, to hold or fail a
 // later row read: whether the toggle starts one at all is part of what the
-// tests hold the picker to. They count the row-page reads only — the
-// marked-ids and attribute reads always answer at once, so a held or
-// failed mark read is not in this fake's repertoire.
+// tests hold the picker to. They count the row-page reads only; the
+// marked-ids and attribute reads answer at once or, when `failMarks` is
+// armed, fail at once.
 export interface ReadControls {
     holdRowReadsAfter: number
     failRowReadsAfter: number
@@ -44,6 +46,7 @@ export const subtreeEngine = ({
     failUnit,
     attributeId = null,
     markedByUnit = {},
+    failMarks = false,
 }: ReadFakes): {
     query: jest.Mock
     filters: string[]
@@ -75,6 +78,9 @@ export const subtreeEngine = ({
             return { attr: { attributes } }
         }
         if ('marked' in q) {
+            if (failMarks) {
+                throw new Error('marked-ids read refused')
+            }
             const params = (q.marked as { params: Record<string, unknown> })
                 .params
             const filter = params.filter as string[]

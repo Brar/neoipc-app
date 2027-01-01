@@ -1,4 +1,5 @@
 import { useDataEngine } from '@dhis2/app-runtime'
+import i18n from '@dhis2/d2-i18n'
 import React, { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { subtreeEngine } from '../../test-utils/subtreeEngine'
@@ -13,6 +14,8 @@ jest.mock('@dhis2/app-runtime', () => ({
 }))
 
 ;(globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true
+
+const initialLanguage = i18n.language
 
 const mockedUseDataEngine = useDataEngine as jest.MockedFunction<
     typeof useDataEngine
@@ -49,6 +52,7 @@ describe('OrganisationUnitMultiSelect', () => {
     afterEach(() => {
         act(() => root.unmount())
         host.remove()
+        i18n.language = initialLanguage
         jest.clearAllMocks()
     })
 
@@ -333,6 +337,92 @@ describe('OrganisationUnitMultiSelect', () => {
         expect(
             onChange.mock.calls.every((call) => !call[0].includes('DEPT_T'))
         ).toBe(true)
+    })
+
+    // A notice once shown, test data switched back on and off again with
+    // nothing leaving in between: the old sentence must not return as if the
+    // second exclusion had dropped anything. What was dropped is cleared
+    // when the exclusion changes, before the selection is compared with the
+    // list — not merely hidden.
+    it('names no departure on a later exclusion that removed nothing', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+
+        render({
+            selectedCodes: ['DEPT_A'],
+            excludeGroupCodes: undefined,
+            onChange,
+        })
+        await settle()
+
+        render({
+            selectedCodes: ['DEPT_A'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).not.toContain(
+            'No longer selected'
+        )
+    })
+
+    // The marked-department lookup belongs to the department picker alone.
+    // The country picker excludes no test units and cannot use the marks, so
+    // a failed lookup must leave it working — and a picker of another group
+    // sends none of those reads at all.
+    it('keeps the picker of another group when the marked-department read fails', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: { u1: [row('c1', 'DE_NORTH', 'North Germany')] },
+            attributeId: 'attr1',
+            failMarks: true,
+        })
+        installEngine(subtreeQuery)
+        render({ groupCode: 'COUNTRY' })
+
+        await settle()
+
+        expect(regionOf('alert').textContent).toBe('')
+        expect(
+            host.querySelector('[data-test="dhis2-uicore-select-input"]')
+        ).not.toBeNull()
+    })
+
+    it('reads no marked-department ids for a group that is not the departments', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: { u1: [row('c1', 'DE_NORTH', 'North Germany')] },
+            attributeId: 'attr1',
+        })
+        installEngine(subtreeQuery)
+        render({ groupCode: 'COUNTRY' })
+
+        await settle()
+
+        expect(
+            query.mock.calls.filter(([q]) => 'marked' in (q as object)).length
+        ).toBe(0)
     })
 
     // An account that holds no organisation unit at all must hear that its
@@ -899,5 +989,52 @@ describe('OrganisationUnitMultiSelect', () => {
         expect(onRowsLoaded).toHaveBeenCalledTimes(1)
         const loaded = onRowsLoaded.mock.calls[0][0] as OrgUnitRow[]
         expect(loaded.map((r) => r.code)).toEqual(['DEPT_B'])
+    })
+
+    // The department order follows the app's language, not the browser's
+    // own: German sorts `Ö` with `O`, so "Örebro" comes before "Oslo";
+    // Swedish counts `Ö` as a letter of its own after `Z`, so it comes
+    // after. The options sit in the Layer portal on document.body, each
+    // carrying its value in `data-value`, in the order the picker built
+    // them.
+    const renderTwoDepartments = async (): Promise<void> => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('o1', 'DEPT_ORE', 'Örebro'),
+                    row('o2', 'DEPT_OSL', 'Oslo'),
+                ],
+            },
+            attributeId: 'attr1',
+        })
+        installEngine(subtreeQuery)
+        render()
+        await settle()
+    }
+
+    const openOptionOrder = (): string[] => {
+        const toggle = host.querySelector<HTMLElement>(
+            '[data-test="dhis2-uicore-select-input"]'
+        )
+        if (!toggle) throw new Error('no picker on the page')
+        act(() => toggle.click())
+        return Array.from(
+            document.body.querySelectorAll<HTMLElement>('[data-value]')
+        ).map((option) => String(option.dataset.value))
+    }
+
+    it('orders the departments as German sorts them', async () => {
+        i18n.language = 'de'
+        await renderTwoDepartments()
+
+        expect(openOptionOrder()).toEqual(['DEPT_ORE', 'DEPT_OSL'])
+    })
+
+    it('orders the departments as Swedish sorts them', async () => {
+        i18n.language = 'sv'
+        await renderTwoDepartments()
+
+        expect(openOptionOrder()).toEqual(['DEPT_OSL', 'DEPT_ORE'])
     })
 })
