@@ -1,4 +1,5 @@
 import { CustomDataProvider } from '@dhis2/app-runtime'
+import i18n from '@dhis2/d2-i18n'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
@@ -49,6 +50,77 @@ it('renders without crashing', async () => {
 
     act(() => root.unmount())
     container.remove()
+})
+
+describe('the language of the app', () => {
+    // An account without a NeoIPC authority, which the app tells so.
+    const account = { id: 'test-user', authorities: [] }
+    const noAccess = (language: string): string =>
+        i18n.getResource(language, 'default', 'No NeoIPC access')
+
+    beforeEach(() => {
+        // The app platform has set the interface language before it renders the app.
+        i18n.setDefaultNamespace('default')
+        i18n.changeLanguage('fr')
+    })
+
+    afterEach(() => {
+        i18n.changeLanguage('en')
+        document.documentElement.removeAttribute('lang')
+        document.documentElement.removeAttribute('dir')
+    })
+
+    /**
+     * What the app shows an account with these settings. The account arrives
+     * last, when nothing but the language is left to wait for.
+     */
+    const textShown = async (settings: Record<string, string | null>): Promise<string> => {
+        const container = document.createElement('div')
+        document.body.appendChild(container)
+        const root = createRoot(container)
+        let answer: () => void = () => undefined
+        const answered = new Promise<void>((resolve) => {
+            answer = resolve
+        })
+        const me = async () => {
+            await answered
+            return { ...account, settings }
+        }
+        await act(async () => {
+            root.render(
+                <CustomDataProvider data={{ me }}>
+                    <App />
+                </CustomDataProvider>
+            )
+        })
+        expect(container.textContent).toBe('')
+        await act(async () => {
+            answer()
+            await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+        const text = container.textContent ?? ''
+
+        act(() => root.unmount())
+        container.remove()
+        return text
+    }
+
+    // Nothing renders the texts again once the language has changed, so the
+    // first ones stay: they are in the database language only if the app
+    // settled it before.
+    it('is the database language from the first text on', async () => {
+        expect(noAccess('de')).not.toBe(noAccess('fr'))
+        expect(await textShown({ keyDbLocale: 'de' })).toContain(noAccess('de'))
+        expect(document.documentElement.getAttribute('lang')).toBe('de')
+    })
+
+    it.each<[string, Record<string, string | null>]>([
+        ['none is set', { keyDbLocale: null }],
+        ['the answer leaves it out', {}],
+        ['the app has no texts in it', { keyDbLocale: 'pt_BR' }],
+    ])('is the interface language where %s', async (_, settings) => {
+        expect(await textShown(settings)).toContain(noAccess('fr'))
+    })
 })
 
 it('announces failed app-data loading through a region that stood while loading', async () => {

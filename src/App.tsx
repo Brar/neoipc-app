@@ -3,7 +3,7 @@ import i18n from '@dhis2/d2-i18n'
 // Register the app's generated translation bundles into the shared i18n
 // instance. Without this side-effect import the bundles are never included in
 // the build, so `i18n.t` returns the key and the UI stays English regardless of
-// the user's DHIS2 locale.
+// the user's language.
 // eslint-disable-next-line import/order
 import './locales'
 import {
@@ -23,18 +23,24 @@ import {
 import { NeoipcReportingError } from './api/neoipcReporting'
 import { loadReferenceDataSets } from './api/referenceData'
 import LiveRegion from './components/LiveRegion'
+import { applyAppLanguage } from './language/appLanguage'
 import './render/report-theme.css'
 import './shell/headerBar.css'
 import AppShell from './shell/AppShell'
 
 interface MeQueryResult {
-    me: MeData
+    /**
+     * The account with its settings. `keyDbLocale` is its database language,
+     * or the instance's where the account has none. With neither, DHIS2 2.40
+     * and 2.41 answer `null` or leave it out, and from 2.42 on `en`.
+     */
+    me: MeData & { settings?: { keyDbLocale?: string | null } }
 }
 
 const meQuery = {
     me: {
         resource: 'me',
-        params: { fields: 'id,authorities' },
+        params: { fields: 'id,authorities,settings' },
     },
 }
 
@@ -82,7 +88,20 @@ const App: FC = () => {
         }
     }, [reloadReferenceDataSets])
 
-    const loading = meLoading || (referenceDataSets === null && refDataError === null)
+    // The language is settled while the loader turns: nothing renders a text
+    // again once it stands. Without an account there is none to settle, and
+    // the error shows in the app platform's language.
+    const [languageSettled, setLanguageSettled] = useState(false)
+    useEffect(() => {
+        if (!meData) return
+        applyAppLanguage(meData.me.settings?.keyDbLocale)
+        setLanguageSettled(true)
+    }, [meData])
+
+    const loading =
+        meLoading ||
+        (meData !== undefined && !languageSettled) ||
+        (referenceDataSets === null && refDataError === null)
     const error = meError ?? refDataError
 
     return (

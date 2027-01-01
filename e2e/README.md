@@ -3,7 +3,7 @@
 Browser-driven tests (Playwright) that exercise behaviour type-checking and
 unit tests can't: authority-driven nav filtering, per-user org-unit picker
 scoping, report render (inline HTML fragment + PDF download), admin CRUD, and
-UI-locale switching. They run against an **installed** app bundle served from a
+switching the language. They run against an **installed** app bundle served from a
 DHIS2 origin — production fidelity, not the `yarn start:dev` proxy.
 
 ## What runs
@@ -20,7 +20,7 @@ DHIS2 origin — production fidelity, not the `yarn start:dev` proxy.
 | `validation-report` | Render for `AT_TEST_TEST`: HTML mounts `#neoipc-rendered-report` from a request carrying that department alone, no `rules`, since every rule is selected, and both validation-exception switches at their defaults, and the report's header says "All N rules" and what became of the exception list; the report user is offered none of the administrators' controls; the content pane ends at or above the window's lower edge, and every screenshot fits the report's width; following a reference to a problem's details leaves the URL alone and focuses the details; every patient's Tracker Capture link points at the origin the suite runs on and is marked to open in a new tab, and a click on one opens exactly one new page at its address while the app keeps its URL and the report; PDF triggers a `NeoIPC-Surveillance-Validation-Report_<timestamp>.pdf` download; unchecking one rule sends every other rule and leaves that one out. |
 | `validation-report-admin` | The administrators' controls, as the superadmin: with the fixture exception list stored, a render without it says so in the header with the list's upload date, and a render with the appendix lists the fixture's record as matching nothing; the "More options" note names the address patient links point to, this page's origin. Each test that stores the list removes it. |
 | `admin-crud` | reference-data list (upload → row → delete); validation-exceptions singleton (upload → current file → remove), and a file that is no exception list refused with neoipcr's reason. |
-| `locale-switch` | `keyUiLocale=de` + reload flips the translated nav label. |
+| `locale-switch` | `keyDbLocale=de` + reload flips the translated nav label and the document's `lang`; with `keyUiLocale=fr` set as well, the app is still German. |
 | `a11y` | axe-core (WCAG 2.1 A + AA) over the main routes per persona, tolerating only known `@dhis2/ui` component defects. Chromium only — axe evaluates the DOM, which is identical across engines. |
 
 ## Prerequisites

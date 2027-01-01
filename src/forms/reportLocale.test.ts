@@ -20,11 +20,11 @@ describe('resolveReportLocale', () => {
         expect(resolveReportLocale('de', 'fr', ['de', 'en', 'fr'])).toBe('de')
     })
 
-    it('uses the interface language when the report is available in it', () => {
+    it('uses the app\'s language when the report is available in it', () => {
         expect(resolveReportLocale('', 'de-AT', ['de', 'en'])).toBe('de')
     })
 
-    it('uses English when the report is not available in the interface language', () => {
+    it('uses English when the report is not available in the app\'s language', () => {
         expect(resolveReportLocale('', 'fr', ['de', 'en'])).toBe('en')
     })
 
@@ -38,7 +38,7 @@ describe('resolveReportLocale', () => {
         expect(resolveReportLocale('de', 'fr', null)).toBe('de')
     })
 
-    it('uses English when the interface language is unknown', () => {
+    it('uses English when the app\'s language is unknown', () => {
         expect(resolveReportLocale('', undefined, ['de', 'en'])).toBe('en')
     })
 })

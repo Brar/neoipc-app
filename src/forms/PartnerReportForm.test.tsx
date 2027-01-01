@@ -114,8 +114,8 @@ describe('PartnerReportForm', () => {
         ['fr', 'en'],
     ])(
         'sends %p as %p for a blank report language',
-        (interfaceLanguage, sent) => {
-            i18n.language = interfaceLanguage
+        (appLanguage, sent) => {
+            i18n.language = appLanguage
             renderWithDepartment()
 
             submit()

@@ -12,6 +12,15 @@ Unreleased until it is versioned.
 
 ### Changed
 
+- The app speaks the language that the account has chosen as its DHIS2 database language, which is also
+  the language of the forms, and offers its reports in it first. DHIS2's interface languages are built
+  into DHIS2 and lack German, Italian, Greek, and several others that the app has, while an administrator
+  can add any language to the database languages. Where no database language is set, or the app has no
+  texts in it, the interface language counts as before, and English where the app lacks that, too. From
+  DHIS2 2.42 on, an account without a database language counts as one with English. The menus of DHIS2's
+  header bar follow the app's language where DHIS2 has it, and are in English where it does not.
+- The app's layout turns round in a language that is written from right to left, and the names of the
+  report languages appear in the app's language rather than the browser's.
 - The pull-request checks and the release build run on Node.js 26, supported until 30 April 2029,
   instead of Node.js 20, which reached its end of life on 30 April 2026 and on which current versions
   of the build tools' dependencies no longer install. `.nvmrc` holds the version for both workflows.
