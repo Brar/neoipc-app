@@ -1,6 +1,8 @@
 import renderMathInElement from 'katex/contrib/auto-render'
 import 'katex/dist/katex.min.css'
-import React, { FC, useEffect, useRef } from 'react'
+import React, { FC, useContext, useEffect, useRef } from 'react'
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
+import { paneElement, ReportStepContext } from './reportMemory'
 
 /**
  * Container id the backend's fragment-mode transformer prefix-scopes

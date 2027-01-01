@@ -2,6 +2,7 @@ import React, { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
 import InlineHtmlReport from './InlineHtmlReport'
+import { ReportStepContext } from './reportMemory'
 
 // Jest 27 ignores the `exports` map through which KaTeX publishes its
 // auto-render entry point; typesetting the report's math is not what these
@@ -280,5 +281,176 @@ describe('InlineHtmlReport', () => {
         expect(opened.mock.calls).toEqual([
             ['https://example.org/problems.csv', '_blank', 'noopener,noreferrer'],
         ])
+    })
+})
+
+// A report page that has run shows a reference to a place in itself; a
+// reader who follows it and presses Back expects to stand again where they
+// read from, and Forward to reach the place again. Two references to one
+// place must not be confused, the address must never carry a fragment that
+// could name a patient, and an entry written for a report the reader has
+// since replaced must not stir.
+describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
+    let host: HTMLDivElement
+    let pane: HTMLElement
+    let root: Root
+
+    // Two links to one section, and a third to a place whose id could name a
+    // patient. Each target carries the position its heading would occupy.
+    const STEP_FIXTURE = `
+<p><a id="l-a" href="#shared">To the section, first way.</a></p>
+<p><a id="l-b" href="#shared">To the section, second way.</a></p>
+<p><a id="l-patient" href="#patient-P-12345">A patient's place.</a></p>
+<h2 id="shared" data-pos="700">The section</h2>
+<h2 id="patient-P-12345" data-pos="1000">The patient</h2>
+`
+
+    const App = ({ reportNumber }: { reportNumber: number | null }) => (
+        <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <ReportStepContext.Provider
+                value={{ categoryId: 'reports/validation', reportNumber }}
+            >
+                <Routes>
+                    <Route
+                        path="/reports/validation"
+                        element={<InlineHtmlReport fragmentHtml={STEP_FIXTURE} />}
+                    />
+                </Routes>
+            </ReportStepContext.Provider>
+        </HashRouter>
+    )
+
+    beforeEach(() => {
+        // The scroll pane `main`, with a `scrollTop` that holds a value
+        // (jsdom's reads 0 always), and a `scrollIntoView` that moves the
+        // pane to the target's own position, as a laid-out browser would.
+        pane = document.createElement('main')
+        let scroll = 0
+        Object.defineProperty(pane, 'scrollTop', {
+            configurable: true,
+            get: () => scroll,
+            set: (value: number) => {
+                scroll = value
+            },
+        })
+        document.body.appendChild(pane)
+        Element.prototype.scrollIntoView = function (this: Element) {
+            const pos = this.getAttribute('data-pos')
+            pane.scrollTop = pos === null ? pane.scrollTop : Number(pos)
+        }
+        window.location.hash = '#/reports/validation'
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+    })
+
+    afterEach(() => {
+        act(() => root.unmount())
+        host.remove()
+        pane.remove()
+    })
+
+    const element = (id: string): HTMLElement => {
+        const found = Array.from(host.querySelectorAll<HTMLElement>('[id]')).find(
+            (candidate) => candidate.id === id
+        )
+        if (!found) throw new Error(`no element #${id} on the page`)
+        return found
+    }
+
+    const follow = (id: string): void => {
+        act(() => {
+            element(id).dispatchEvent(
+                new MouseEvent('click', { bubbles: true, cancelable: true })
+            )
+        })
+    }
+
+    const step = (): void =>
+        act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20))
+        })
+
+    it('brings Back to the place the followed reference left from', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+        pane.scrollTop = 500
+
+        follow('l-a')
+        await step()
+        expect(pane.scrollTop).toBe(700)
+
+        act(() => window.history.back())
+        await step()
+
+        expect(window.location.hash).toBe('#/reports/validation')
+        expect(pane.scrollTop).toBe(500)
+        expect(document.activeElement).toBe(element('l-a'))
+    })
+
+    it('brings Back to the reference that was followed, not its twin above', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+        pane.scrollTop = 500
+
+        follow('l-b')
+        await step()
+
+        act(() => window.history.back())
+        await step()
+
+        expect(document.activeElement).toBe(element('l-b'))
+    })
+
+    it('brings Forward to the place the reference leads to again', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+        pane.scrollTop = 500
+
+        follow('l-a')
+        await step()
+        act(() => window.history.back())
+        await step()
+
+        act(() => window.history.forward())
+        await step()
+
+        expect(window.location.hash).toBe('#/reports/validation')
+        expect(pane.scrollTop).toBe(700)
+        expect(document.activeElement).toBe(element('shared'))
+    })
+
+    // A place in the report is named by an id that could be a patient's; it
+    // must never reach the address bar or the saved history. This holds for
+    // the current in-place follow as well, and pins that adding a history
+    // entry does not leak it.
+    it('keeps what a reference points at out of the address and the history', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+
+        follow('l-patient')
+        await step()
+        expect(window.location.hash).toBe('#/reports/validation')
+        expect(JSON.stringify(window.history.state)).not.toMatch('patient-P-12345')
+
+        act(() => window.history.back())
+        await step()
+        act(() => window.history.forward())
+        await step()
+        expect(window.location.hash).toBe('#/reports/validation')
+        expect(JSON.stringify(window.history.state)).not.toMatch('patient-P-12345')
+    })
+
+    it('leaves the entry of a replaced report inert', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+        pane.scrollTop = 500
+
+        follow('l-a')
+        await step()
+        // The reader runs a new report on the same route; the entry was
+        // written for the one before it.
+        act(() => root.render(<App reportNumber={2} />))
+
+        act(() => window.history.back())
+        await step()
+
+        expect(pane.scrollTop).not.toBe(500)
+        expect(document.activeElement).not.toBe(element('l-a'))
     })
 })
