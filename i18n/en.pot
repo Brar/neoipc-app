@@ -640,6 +640,9 @@ msgstr "validation exception file"
 msgid "w"
 msgstr "w"
 
+msgid "{{number}} organisation unit(s) missing a code and not selectable"
+msgstr "{{number}} organisation unit(s) missing a code and not selectable"
+
 msgctxt "Application description"
 msgid "__MANIFEST_APP_DESCRIPTION"
 msgstr "NeoIPC report generation and administration"

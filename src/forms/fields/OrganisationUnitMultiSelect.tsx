@@ -289,8 +289,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                     <NoticeBox
                         warning
                         title={i18n.t(
-                            '{{count}} organisation unit(s) missing a code and not selectable',
-                            { count: rowsWithoutCode.length }
+                            '{{number}} organisation unit(s) missing a code and not selectable',
+                            // Not `count`: the build's scanner treats an
+                            // option named `count` as plural handling and
+                            // drops the call, so the string never reaches
+                            // the template.
+                            { number: rowsWithoutCode.length }
                         )}
                     >
                         {i18n.t(

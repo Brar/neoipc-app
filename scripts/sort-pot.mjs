@@ -27,8 +27,10 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// gettext-parser is CommonJS; import it through a require anchored to this
-// script's own directory so it resolves from the repository's node_modules.
+// gettext-parser is ES-module-only; the require below works only because
+// the Node this repository pins resolves a CommonJS require of an ES module.
+// It is anchored to this script's own directory so the library resolves from
+// the repository's node_modules.
 const require = createRequire(import.meta.url)
 const gettextParser = require('gettext-parser')
 
