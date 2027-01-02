@@ -599,10 +599,10 @@ msgstr "Your DHIS2 session has ended. Reload the page to sign in again."
 
 msgid ""
 "Your account has no organisation unit assigned, so there is nothing to "
-"choose from. Please ask the NeoIPC support to assign one."
+"choose from. Please ask the NeoIPC Surveillance support team to assign one."
 msgstr ""
 "Your account has no organisation unit assigned, so there is nothing to "
-"choose from. Please ask the NeoIPC support to assign one."
+"choose from. Please ask the NeoIPC Surveillance support team to assign one."
 
 msgid "all patients"
 msgstr "all patients"

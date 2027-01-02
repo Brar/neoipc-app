@@ -373,7 +373,7 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                         {rows.length === 0 && captureUnitsRead === 0 && (
                             <NoticeBox>
                                 {i18n.t(
-                                    'Your account has no organisation unit assigned, so there is nothing to choose from. Please ask the NeoIPC support to assign one.'
+                                    'Your account has no organisation unit assigned, so there is nothing to choose from. Please ask the NeoIPC Surveillance support team to assign one.'
                                 )}
                             </NoticeBox>
                         )}
