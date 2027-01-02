@@ -71,7 +71,7 @@
 #neoipc-rendered-report td {
     padding: var(--spacers-dp8, 8px) var(--spacers-dp12, 12px);
     border-bottom: 1px solid var(--colors-grey300, #d5dde5);
-    text-align: left;
+    text-align: start;
     vertical-align: top;
 }
 

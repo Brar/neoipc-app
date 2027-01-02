@@ -100,7 +100,7 @@ const ValidationReportForm: FC<ValidationReportFormProps> = ({
     // applies its own full set.
     const catalogueUnavailable = catalogueError !== null || catalogue?.length === 0
     // A selection made against an earlier catalogue, before a refetch for
-    // another interface language failed, stands for nothing the form still
+    // another language of the app failed, stands for nothing the form still
     // shows, so it is neither validated nor sent.
     const effectiveValues = useMemo(
         () => (catalogueUnavailable ? { ...values, rules: null } : values),
@@ -324,7 +324,7 @@ const ValidationReportForm: FC<ValidationReportFormProps> = ({
                         <SingleSelectField
                             label={i18n.t('Report language')}
                             helpText={i18n.t(
-                                'Leave blank to use your DHIS2 interface language if the report is available in it, and English otherwise.'
+                                'Leave blank to use this app\'s language if the report is available in it, and English otherwise.'
                             )}
                             selected={
                                 values.locale === '' ||
@@ -337,7 +337,7 @@ const ValidationReportForm: FC<ValidationReportFormProps> = ({
                         >
                             <SingleSelectOption
                                 value=""
-                                label={i18n.t('(interface language if available, otherwise English)')}
+                                label={i18n.t('(this app\'s language if available, otherwise English)')}
                             />
                             {(locales ?? []).map((loc) => (
                                 <SingleSelectOption

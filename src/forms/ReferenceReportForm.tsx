@@ -486,7 +486,7 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
                         <SingleSelectField
                             label={i18n.t('Report language')}
                             helpText={i18n.t(
-                                'Leave blank to use your DHIS2 interface language if the report is available in it, and English otherwise.'
+                                'Leave blank to use this app\'s language if the report is available in it, and English otherwise.'
                             )}
                             selected={
                                 values.locale === '' ||
@@ -501,7 +501,7 @@ const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
                         >
                             <SingleSelectOption
                                 value=""
-                                label={i18n.t('(interface language if available, otherwise English)')}
+                                label={i18n.t('(this app\'s language if available, otherwise English)')}
                             />
                             {(locales ?? []).map((loc) => (
                                 <SingleSelectOption

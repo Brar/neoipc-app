@@ -137,7 +137,7 @@ describe('ValidationReportForm', () => {
         expect(host.textContent).toContain('Select at least one validation rule.')
     })
 
-    // The catalogue is fetched again when the interface language changes, and
+    // The catalogue is fetched again when the app's language changes, and
     // that request can fail after the user has narrowed the selection.
     it.each([
         ['narrowed', (): void => click(ruleBox(2))],
@@ -243,7 +243,7 @@ describe('ValidationReportForm', () => {
         )
     })
 
-    it('sends the interface language for a blank report language when the report has it', () => {
+    it('sends the app\'s language for a blank report language when the report has it', () => {
         i18n.language = 'de-AT'
         renderForm({ locales: ['de', 'en'] })
 
@@ -252,7 +252,7 @@ describe('ValidationReportForm', () => {
         expect(onSubmit.mock.calls[0][0].locale).toBe('de')
     })
 
-    it('sends English for a blank report language when the report lacks the interface language', () => {
+    it('sends English for a blank report language when the report lacks the app\'s language', () => {
         i18n.language = 'fr'
         renderForm({ locales: ['de', 'en'] })
 

@@ -109,6 +109,25 @@ interface DroppedNotice {
     unavailable: string[]
 }
 
+/** The names that stand in a notice, and behind them those that are new in it. */
+const joinNames = (standing: string[] = [], added: string[]): string[] => [
+    ...standing,
+    ...added.filter((name) => !standing.includes(name)),
+]
+
+/** Stands for the names while a notice is translated; no translation holds it. */
+const NAMES_MARK = '\uE000'
+
+/**
+ * Puts the names of departments into a translated notice that holds
+ * {@link NAMES_MARK}. They go in behind the translation, since they are
+ * metadata text: i18next would escape `&` and `/` in them to HTML entities,
+ * and it reads a value that it inserts once more, for placeholders and for
+ * nested keys.
+ */
+const withNames = (notice: string, names: string[]): string =>
+    notice.split(NAMES_MARK).join(names.join(', '))
+
 /**
  * Multi-select picker for orgUnits of a specific NeoIPC role
  * (Country / Hospital / Department). The list is filtered to
@@ -214,17 +233,61 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     const excludesTestUnits = (excludeGroupCodes ?? []).includes(
         TEST_UNITS_GROUP_CODE
     )
-    // The notice of dropped codes explains one reconciliation pass. Whether
-    // the changed exclusions drop anything only shows in the comparison
-    // below, and a notice held over from an earlier set would come back for
-    // a step that removed nothing — or leave the sentence of an emptied
-    // selection standing after the notice beside it went. Clear it first; the
-    // comparison effect that follows is flushed in the same effect pass and
-    // re-states it there when this pass drops, so the two updates batch and
-    // the cleared value is never a rendered state.
-    useEffect(() => {
+    // What the exclusion set decides beyond the test-data switch; the
+    // unavailable half of the notice stands on exactly this, because the
+    // switch alone cannot make a department it named pickable again.
+    const nonTestExclusionKey = (excludeGroupCodes ?? [])
+        .filter((code) => code !== TEST_UNITS_GROUP_CODE)
+        .join(',')
+    // Each half of the notice of dropped codes stands on its own reason and
+    // ends with it: switching the test-data exclusion ends the half naming
+    // test departments, changing what else is excluded ends the half naming
+    // unavailable departments, and a new read ends the whole notice — what
+    // counts as unavailable only shows once the new rows have landed, and
+    // the comparison effect below restates the notice from them. The reset
+    // runs during render, keeping the previous values in state so an
+    // interrupted render cannot strand a half-reset: the exclusion gate
+    // already hides an ended half at the commit, while the all-departments
+    // sentence beside the notice is gated on this state, and react-dom
+    // flushes passive effects synchronously only after discrete input — a
+    // commit from a router transition or the promise-scheduled read would
+    // otherwise paint a frame with the sentence alone.
+    const [noticeStep, setNoticeStep] = useState({
+        nonTestExclusionKey,
+        excludesTestUnits,
+        loading: rows === null,
+    })
+    if (noticeStep.loading !== (rows === null)) {
+        setNoticeStep({
+            nonTestExclusionKey,
+            excludesTestUnits,
+            loading: rows === null,
+        })
         setDropped(null)
-    }, [excludeKey])
+    } else if (
+        noticeStep.nonTestExclusionKey !== nonTestExclusionKey ||
+        noticeStep.excludesTestUnits !== excludesTestUnits
+    ) {
+        setNoticeStep({
+            nonTestExclusionKey,
+            excludesTestUnits,
+            loading: rows === null,
+        })
+        const keepTestUnit =
+            noticeStep.excludesTestUnits === excludesTestUnits
+        const keepUnavailable =
+            noticeStep.nonTestExclusionKey === nonTestExclusionKey
+        setDropped((previous) => {
+            if (previous === null) {
+                return null
+            }
+            const testUnit = keepTestUnit ? previous.testUnit : []
+            const unavailable = keepUnavailable ? previous.unavailable : []
+            return testUnit.length === 0 && unavailable.length === 0
+                ? null
+                : { testUnit, unavailable }
+        })
+    }
     useEffect(() => {
         if (rows === null) return
         const desired = desiredSelection(
@@ -264,9 +327,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                         row?.displayName ?? code
                     )
                 }
-                setDropped({ testUnit, unavailable })
-            } else {
-                setDropped(null)
+                // They join the names that stand there already. What ends a
+                // name is the end of its reason, which the reset above sees.
+                setDropped((previous) => ({
+                    testUnit: joinNames(previous?.testUnit, testUnit),
+                    unavailable: joinNames(previous?.unavailable, unavailable),
+                }))
             }
             onChangeRef.current(desired)
         }
@@ -290,8 +356,8 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                     ? `${row.parent.displayName} — ${row.displayName}`
                     : row.displayName,
         }))
-        // The app's language decides the collation: without the third
-        // argument, the browser's own language orders the departments.
+        // The app's language decides the collation: without it, the
+        // browser's own language orders the departments.
         .sort((a, b) => a.label.localeCompare(b.label, i18n.language))
 
     // Decided only once the rows are in: while loading, `pickableCodes` is empty
@@ -329,7 +395,7 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                         {rows.length === 0 && captureUnitsRead === 0 && (
                             <NoticeBox>
                                 {i18n.t(
-                                    'Your account has no organisation unit assigned, so there is nothing to choose from. Please ask the NeoIPC support to assign one.'
+                                    'Your account has no organisation unit assigned, so there is nothing to choose from. Please ask the NeoIPC Surveillance support team to assign one.'
                                 )}
                             </NoticeBox>
                         )}
@@ -340,48 +406,43 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                             // data back in ends it without a new drop.
                             excludesTestUnits && (
                             <NoticeBox>
-                                {i18n.t(
-                                    'No longer selected, because test data are not included: {{departments}}',
-                                    // Names are metadata text: i18next would
-                                    // escape `&` and `/` to HTML entities and
-                                    // expand a nesting sequence in a name
-                                    // again. `nsSeparator: false` serves the
-                                    // build's string extractor, which else
-                                    // reads the text up to the colon as a
-                                    // namespace and drops the string; the
-                                    // runtime instance has separators off.
-                                    {
-                                        departments: dropped.testUnit.join(
-                                            ', '
-                                        ),
-                                        interpolation: { escapeValue: false },
-                                        nest: false,
-                                        // @ts-expect-error the option's type
-                                        // declares a string; the extractor
-                                        // needs the literal false.
-                                        nsSeparator: false,
-                                    }
+                                {withNames(
+                                    i18n.t(
+                                        'No longer selected, because test data are not included: {{departments}}',
+                                        // `nsSeparator: false` serves the
+                                        // build's string extractor, which else
+                                        // reads the text up to the colon as a
+                                        // namespace and drops the string; the
+                                        // runtime instance has separators off.
+                                        {
+                                            departments: NAMES_MARK,
+                                            // @ts-expect-error the option's
+                                            // type declares a string; the
+                                            // extractor needs the literal
+                                            // false.
+                                            nsSeparator: false,
+                                        }
+                                    ),
+                                    dropped.testUnit
                                 )}
                             </NoticeBox>
                         )}
                         {dropped !== null &&
                             dropped.unavailable.length > 0 && (
                                 <NoticeBox>
-                                    {i18n.t(
-                                        'No longer selected, because no longer available: {{departments}}',
-                                        {
-                                            departments:
-                                                dropped.unavailable.join(', '),
-                                            interpolation: {
-                                                escapeValue: false,
-                                            },
-                                            nest: false,
-                                            // @ts-expect-error the option's
-                                            // type declares a string; the
-                                            // extractor needs false as it is
-                                            // written.
-                                            nsSeparator: false,
-                                        }
+                                    {withNames(
+                                        i18n.t(
+                                            'No longer selected, because no longer available: {{departments}}',
+                                            {
+                                                departments: NAMES_MARK,
+                                                // @ts-expect-error the option's
+                                                // type declares a string; the
+                                                // extractor needs false as it
+                                                // is written.
+                                                nsSeparator: false,
+                                            }
+                                        ),
+                                        dropped.unavailable
                                     )}
                                 </NoticeBox>
                             )}

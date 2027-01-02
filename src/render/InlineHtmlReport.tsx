@@ -217,6 +217,9 @@ const markLeavingLinks = (container: HTMLElement): void => {
  *
  * The report shares the app's document; this component is the boundary
  * at which a widget that needs a document of its own would be isolated.
+ *
+ * The container takes the writing direction of the report's own text, which
+ * can be in another language than the app.
  */
 const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
     const containerRef = useRef<HTMLDivElement>(null)
@@ -252,7 +255,7 @@ const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
         }
     }, [fragmentHtml])
 
-    return <div id={REPORT_CONTAINER_ID} ref={containerRef} />
+    return <div id={REPORT_CONTAINER_ID} dir="auto" ref={containerRef} />
 }
 
 const replaceScript = (original: HTMLScriptElement): Promise<void> => {

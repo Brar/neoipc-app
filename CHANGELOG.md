@@ -12,6 +12,20 @@ Unreleased until it is versioned.
 
 ### Changed
 
+- The app speaks the language that the account has chosen as its DHIS2 database language, which is also
+  the language of the forms, and offers its reports in it first. DHIS2's interface languages are built
+  into DHIS2 and lack German, Italian, Greek, and several others that the app has, while an administrator
+  can add any language to the database languages. Where no database language is set, or the app has no
+  texts in it, the interface language counts as before, and English where the app lacks that, too. From
+  DHIS2 2.42 on, DHIS2 gives the same answer for an account without a database language and for one that
+  has chosen "English", and the app takes both as having none. An account that wants the app in English
+  beside another interface language chooses "English (United Kingdom)" or "English (United States)" there
+  instead, once an administrator has added it to the database languages. On DHIS2 2.40 and 2.41, the menus
+  of the header bar follow the app's language where DHIS2 has it, and are in English where it does not;
+  from 2.42 on, they stay in the interface language.
+- The app's layout turns round in a language that is written from right to left, and the names of the
+  report languages, the calendar, and the order of the countries follow the app's language rather than
+  the browser's.
 - The pull-request checks and the release build run on Node.js 26, supported until 30 April 2029,
   instead of Node.js 20, which reached its end of life on 30 April 2026 and on which current versions
   of the build tools' dependencies no longer install. `.nvmrc` holds the version for both workflows.
@@ -20,10 +34,10 @@ Unreleased until it is versioned.
   changes only when a translatable string does, and the pull-request checks fail when the committed
   template is not what the build wrote.
 - The report forms' department picker recognises test departments by asking for their ids — the
-  organisation units the `IsTestunit` attribute marks — and reads no attribute value. Every load
-  carries the marks, so the "Include test data" switch applies them at once and starts no read of
-  its own. The exclusion itself is unchanged: a test department is offered only while "Include test
-  data" is on.
+  organisation units the `IsTestunit` attribute marks — and reads no attribute value. The
+  departments group's load carries the marks, so the "Include test data" switch applies them at
+  once and starts no read of its own. The exclusion itself is unchanged: a test department is
+  offered only while "Include test data" is on.
 - The department picker accounts for every departure from the selection it was given: it says so when
   a selected department is left out because it holds test data or is no longer available, it names the
   account's missing organisation-unit assignment where the account holds no organisation unit at all,

@@ -387,6 +387,228 @@ describe('OrganisationUnitMultiSelect', () => {
         )
     })
 
+    // A department that left because it is no longer available left for a
+    // reason the test-data toggle does not touch: the toggle must not end
+    // that notice.
+    it('keeps the notice of an unavailable department through a test-data toggle', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+            rowsByUnit: { u1: [row('d1', 'DEPT_A', 'Internal Medicine')] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['GONE'], onChange })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+
+        render({
+            selectedCodes: [],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+    })
+
+    // A department that leaves later joins the notice and takes no name away
+    // from it: what is unavailable still is.
+    it('adds a test department to the notice of an unavailable one', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['GONE', 'DEPT_T'], onChange })
+        await settle()
+        expect(onChange).toHaveBeenLastCalledWith(['DEPT_T'])
+
+        render({ selectedCodes: ['DEPT_T'], onChange })
+        await settle()
+        render({
+            selectedCodes: ['DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(onChange).toHaveBeenLastCalledWith([])
+        render({
+            selectedCodes: [],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+
+        const status = regionOf('status').textContent
+        expect(status).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+        expect(status).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+    })
+
+    // A lone department that the picker selects by itself leaves the notice
+    // alone as well.
+    it('keeps the notice of an unavailable department when the lone option is selected', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['GONE'], collapseWhenSingle: true, onChange })
+        await settle()
+        render({ selectedCodes: [], collapseWhenSingle: true, onChange })
+        await settle()
+        render({
+            selectedCodes: [],
+            collapseWhenSingle: true,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+
+        expect(onChange).toHaveBeenLastCalledWith(['DEPT_A'])
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+    })
+
+    // Each dropped name stands on its own reason: lifting an exclusion
+    // other than test data makes the department it held pickable again, so
+    // that half of the notice ends, while the test-unit half stands on the
+    // test-data exclusion and must not go with it.
+    it('ends each dropped name with the reason that named it', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                    {
+                        id: 'q1',
+                        code: 'DEPT_Q',
+                        displayName: 'Quarantine Ward',
+                        organisationUnitGroups: [{ code: 'QUARANTINE' }],
+                    },
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T', 'DEPT_Q'],
+            excludeGroupCodes: ['TEST_UNITS', 'QUARANTINE'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because no longer available: Quarantine Ward'
+        )
+
+        render({
+            selectedCodes: ['DEPT_A'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+        expect(regionOf('status').textContent).not.toContain(
+            'no longer available'
+        )
+
+        render({
+            selectedCodes: ['DEPT_A'],
+            excludeGroupCodes: undefined,
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).not.toContain(
+            'No longer selected'
+        )
+    })
+
+    // The user put the test department back while test data were included;
+    // excluding them once more drops it anew, and the notice must name it
+    // again. This one passes on the committed behaviour as well: it is the
+    // pin of what the render-phase reset must keep — the fresh drop of the
+    // re-selection still names the department.
+    it('names the test department again when test data are excluded once more after a re-selection', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: undefined,
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).not.toContain(
+            'No longer selected'
+        )
+
+        render({
+            selectedCodes: ['DEPT_A', 'DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+    })
+
     // The marked-department lookup belongs to the department picker alone.
     // The country picker excludes no test units and cannot use the marks, so
     // a failed lookup must leave it working — and a picker of another group
@@ -559,6 +781,34 @@ describe('OrganisationUnitMultiSelect', () => {
 
         expect(regionOf('status').textContent).toContain(
             `No longer selected, because test data are not included: ${name}`
+        )
+    })
+
+    // i18next reads a value that it inserts once more, for placeholders too.
+    it('renders a placeholder in a dropped name as written, in either notice', async () => {
+        const name = 'Calibration {{missing}} Ward'
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+            rowsByUnit: {
+                u1: [row('t1', 'DEPT_T', name)],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        render({
+            selectedCodes: ['DEPT_T', 'GONE_{{missing}}'],
+            excludeGroupCodes: ['TEST_UNITS'],
+        })
+
+        await settle()
+
+        const status = regionOf('status').textContent
+        expect(status).toContain(
+            `No longer selected, because test data are not included: ${name}`
+        )
+        expect(status).toContain(
+            'No longer selected, because no longer available: GONE_{{missing}}'
         )
     })
 
@@ -1024,6 +1274,11 @@ describe('OrganisationUnitMultiSelect', () => {
         ).map((option) => String(option.dataset.value))
     }
 
+    // The two names order the same in German and in the default collation,
+    // so this pair cannot show that a locale reached the comparator — the
+    // Swedish test below, where Ö sorts after Z, is what pins the sort.
+    // This one fails where the picker hands `localeCompare` a tag the
+    // platform cannot read, which throws and takes the picker down.
     it('orders the departments as German sorts them', async () => {
         i18n.language = 'de'
         await renderTwoDepartments()
