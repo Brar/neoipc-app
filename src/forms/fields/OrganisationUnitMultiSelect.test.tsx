@@ -415,6 +415,87 @@ describe('OrganisationUnitMultiSelect', () => {
         )
     })
 
+    // A department that leaves later joins the notice and takes no name away
+    // from it: what is unavailable still is.
+    it('adds a test department to the notice of an unavailable one', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['GONE', 'DEPT_T'], onChange })
+        await settle()
+        expect(onChange).toHaveBeenLastCalledWith(['DEPT_T'])
+
+        render({ selectedCodes: ['DEPT_T'], onChange })
+        await settle()
+        render({
+            selectedCodes: ['DEPT_T'],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+        expect(onChange).toHaveBeenLastCalledWith([])
+        render({
+            selectedCodes: [],
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+
+        const status = regionOf('status').textContent
+        expect(status).toContain(
+            'No longer selected, because test data are not included: Test Laboratory Ward'
+        )
+        expect(status).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+    })
+
+    // A lone department that the picker selects by itself leaves the notice
+    // alone as well.
+    it('keeps the notice of an unavailable department when the lone option is selected', async () => {
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/h1/u1' }],
+            rowsByUnit: {
+                u1: [
+                    row('d1', 'DEPT_A', 'Internal Medicine'),
+                    row('t1', 'DEPT_T', 'Test Laboratory Ward'),
+                ],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        const onChange = jest.fn()
+
+        render({ selectedCodes: ['GONE'], collapseWhenSingle: true, onChange })
+        await settle()
+        render({ selectedCodes: [], collapseWhenSingle: true, onChange })
+        await settle()
+        render({
+            selectedCodes: [],
+            collapseWhenSingle: true,
+            excludeGroupCodes: ['TEST_UNITS'],
+            onChange,
+        })
+        await settle()
+
+        expect(onChange).toHaveBeenLastCalledWith(['DEPT_A'])
+        expect(regionOf('status').textContent).toContain(
+            'No longer selected, because no longer available: GONE'
+        )
+    })
+
     // Each dropped name stands on its own reason: lifting an exclusion
     // other than test data makes the department it held pickable again, so
     // that half of the notice ends, while the test-unit half stands on the

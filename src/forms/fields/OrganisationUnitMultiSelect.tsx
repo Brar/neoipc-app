@@ -109,6 +109,12 @@ interface DroppedNotice {
     unavailable: string[]
 }
 
+/** The names that stand in a notice, and behind them those that are new in it. */
+const joinNames = (standing: string[] = [], added: string[]): string[] => [
+    ...standing,
+    ...added.filter((name) => !standing.includes(name)),
+]
+
 /** Stands for the names while a notice is translated; no translation holds it. */
 const NAMES_MARK = '\uE000'
 
@@ -321,9 +327,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                         row?.displayName ?? code
                     )
                 }
-                setDropped({ testUnit, unavailable })
-            } else {
-                setDropped(null)
+                // They join the names that stand there already. What ends a
+                // name is the end of its reason, which the reset above sees.
+                setDropped((previous) => ({
+                    testUnit: joinNames(previous?.testUnit, testUnit),
+                    unavailable: joinNames(previous?.unavailable, unavailable),
+                }))
             }
             onChangeRef.current(desired)
         }
