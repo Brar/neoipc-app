@@ -10,6 +10,15 @@ Unreleased until it is versioned.
 
 ## [Unreleased]
 
+## [0.4.0-alpha] - 2027-01-02
+
+### Added
+
+- The app comes in Afrikaans, Dutch, Estonian, French, German, Greek, Hebrew, Italian, Lithuanian, Nepali,
+  Spanish, Swedish, Turkish, and Ukrainian, where 0.3.0-alpha had a part of its texts in German alone.
+  Most of these translations are machine drafts that nobody has reviewed yet. Corrections are welcome on
+  [Weblate](https://hosted.weblate.org/engage/neoipc/).
+
 ### Changed
 
 - The app speaks the language that the account has chosen as its DHIS2 database language, which is also
