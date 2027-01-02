@@ -703,6 +703,34 @@ describe('OrganisationUnitMultiSelect', () => {
         )
     })
 
+    // i18next reads a value that it inserts once more, for placeholders too.
+    it('renders a placeholder in a dropped name as written, in either notice', async () => {
+        const name = 'Calibration {{missing}} Ward'
+        const { query: subtreeQuery } = subtreeEngine({
+            units: [{ id: 'u1', path: '/root/u1' }],
+            rowsByUnit: {
+                u1: [row('t1', 'DEPT_T', name)],
+            },
+            attributeId: 'attr1',
+            markedByUnit: { u1: ['t1'] },
+        })
+        installEngine(subtreeQuery)
+        render({
+            selectedCodes: ['DEPT_T', 'GONE_{{missing}}'],
+            excludeGroupCodes: ['TEST_UNITS'],
+        })
+
+        await settle()
+
+        const status = regionOf('status').textContent
+        expect(status).toContain(
+            `No longer selected, because test data are not included: ${name}`
+        )
+        expect(status).toContain(
+            'No longer selected, because no longer available: GONE_{{missing}}'
+        )
+    })
+
     // Switching "Include test data" off must not wait for a new read of the
     // departments: the marks are read on every load and the switch only
     // applies them, so the marked department leaves the selection with the

@@ -109,6 +109,19 @@ interface DroppedNotice {
     unavailable: string[]
 }
 
+/** Stands for the names while a notice is translated; no translation holds it. */
+const NAMES_MARK = '\uE000'
+
+/**
+ * Puts the names of departments into a translated notice that holds
+ * {@link NAMES_MARK}. They go in behind the translation, since they are
+ * metadata text: i18next would escape `&` and `/` in them to HTML entities,
+ * and it reads a value that it inserts once more, for placeholders and for
+ * nested keys.
+ */
+const withNames = (notice: string, names: string[]): string =>
+    notice.split(NAMES_MARK).join(names.join(', '))
+
 /**
  * Multi-select picker for orgUnits of a specific NeoIPC role
  * (Country / Hospital / Department). The list is filtered to
@@ -384,48 +397,43 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                             // data back in ends it without a new drop.
                             excludesTestUnits && (
                             <NoticeBox>
-                                {i18n.t(
-                                    'No longer selected, because test data are not included: {{departments}}',
-                                    // Names are metadata text: i18next would
-                                    // escape `&` and `/` to HTML entities and
-                                    // expand a nesting sequence in a name
-                                    // again. `nsSeparator: false` serves the
-                                    // build's string extractor, which else
-                                    // reads the text up to the colon as a
-                                    // namespace and drops the string; the
-                                    // runtime instance has separators off.
-                                    {
-                                        departments: dropped.testUnit.join(
-                                            ', '
-                                        ),
-                                        interpolation: { escapeValue: false },
-                                        nest: false,
-                                        // @ts-expect-error the option's type
-                                        // declares a string; the extractor
-                                        // needs the literal false.
-                                        nsSeparator: false,
-                                    }
+                                {withNames(
+                                    i18n.t(
+                                        'No longer selected, because test data are not included: {{departments}}',
+                                        // `nsSeparator: false` serves the
+                                        // build's string extractor, which else
+                                        // reads the text up to the colon as a
+                                        // namespace and drops the string; the
+                                        // runtime instance has separators off.
+                                        {
+                                            departments: NAMES_MARK,
+                                            // @ts-expect-error the option's
+                                            // type declares a string; the
+                                            // extractor needs the literal
+                                            // false.
+                                            nsSeparator: false,
+                                        }
+                                    ),
+                                    dropped.testUnit
                                 )}
                             </NoticeBox>
                         )}
                         {dropped !== null &&
                             dropped.unavailable.length > 0 && (
                                 <NoticeBox>
-                                    {i18n.t(
-                                        'No longer selected, because no longer available: {{departments}}',
-                                        {
-                                            departments:
-                                                dropped.unavailable.join(', '),
-                                            interpolation: {
-                                                escapeValue: false,
-                                            },
-                                            nest: false,
-                                            // @ts-expect-error the option's
-                                            // type declares a string; the
-                                            // extractor needs false as it is
-                                            // written.
-                                            nsSeparator: false,
-                                        }
+                                    {withNames(
+                                        i18n.t(
+                                            'No longer selected, because no longer available: {{departments}}',
+                                            {
+                                                departments: NAMES_MARK,
+                                                // @ts-expect-error the option's
+                                                // type declares a string; the
+                                                // extractor needs false as it
+                                                // is written.
+                                                nsSeparator: false,
+                                            }
+                                        ),
+                                        dropped.unavailable
                                     )}
                                 </NoticeBox>
                             )}
