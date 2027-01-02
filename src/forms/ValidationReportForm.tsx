@@ -124,9 +124,10 @@ const ValidationReportForm: FC<ValidationReportFormProps> = ({
             rules: toggleRuleSelection(prev.rules, allIds, id, checked),
         }))
 
-    // `TEST_UNITS` holds departments: a member picked while the report leaves
+    // `TEST_UNITS` holds departments, and so does the `IsTestunit` attribute
+    // on the departments it flags: a test unit picked while the report leaves
     // test units out would fail the render when picked alone and be left out
-    // of it when picked with others, so the picker drops its members unless
+    // of it when picked with others, so the picker drops both kinds unless
     // test data is requested.
     const departmentExcludeGroups = useMemo(
         () => (values.includeTestData ? [] : [TEST_UNITS_GROUP_CODE]),
@@ -196,6 +197,7 @@ const ValidationReportForm: FC<ValidationReportFormProps> = ({
                     selectedCodes={values.departmentFilter}
                     onChange={setField('departmentFilter')}
                     onRowsLoaded={setDeptRows}
+                    emptyMeansAll
                     helpText={i18n.t(
                         'Leave empty to validate every department you can see.'
                     )}

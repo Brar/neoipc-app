@@ -41,8 +41,8 @@ jobs:
           # rejects pull requests whose every real commit is Weblate's.
           head="${{ github.event.pull_request.head.sha }}"
           # i18n/en.pot is deliberately absent: it is this repository's, generated from the source by
-          # `yarn build` (a bare `yarn i18n:extract` drops the manifest's strings), and a run that
-          # changes a string is expected to commit it.
+          # `yarn build` and sorted by its postbuild step, and a run that changes a string is expected
+          # to commit the template that same build writes — the validate job diffs it.
           owned='i18n/[^/]*\.po'
           # Weblate commits everything it pushes under this one identity, whoever wrote the translation, so a
           # per-commit committer check recognizes Weblate's own output no matter who opened the pull request.
@@ -143,8 +143,8 @@ jobs:
             echo "Nothing in this repository writes these files, so a hand edit is the likely route:"
             # Single-quoted deliberately: backticks inside double quotes are command substitution, so the
             # unquoted form would try to RUN yarn from inside the failure message.
-            echo '  yarn i18n:extract writes i18n/en.pot alone and never a .po, and yarn build only reads'
-            echo '  them to generate src/locales/, which is untracked.'
+            echo '  no script here writes a .po: yarn build only reads them to generate'
+            echo '  src/locales/, which is untracked, and writes the i18n/en.pot template alone.'
             echo
             echo "Restore them from the BASE branch, not from HEAD — by the time this gate fires the change is"
             echo "already committed, so --source=HEAD would restore the very version being rejected:"
@@ -268,7 +268,7 @@ jobs:
           Write-Output "Text-file hygiene OK: $($checked.Count) file(s)."
 
   validate:
-    name: Typecheck + schema drift + tests + build
+    name: Typecheck + schema drift + tests + build + template
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -281,3 +281,11 @@ jobs:
         run: yarn validate
       - name: Build the app bundle (smoke-test)
         run: yarn build
+      - name: Check the committed i18n template
+        # postbuild (scripts/sort-pot.mjs) orders the template and drops its
+        # date headers, so the build must leave the committed file exactly
+        # as it stands: whoever changed a string commits the template their
+        # build wrote. git status, not git diff, because a pull request that
+        # deletes the file must fail too — the build recreates it untracked,
+        # which git diff never reports.
+        run: test -z "$(git status --porcelain -- i18n/en.pot)" || { git status --porcelain -- i18n/en.pot; git diff -- i18n/en.pot; exit 1; }

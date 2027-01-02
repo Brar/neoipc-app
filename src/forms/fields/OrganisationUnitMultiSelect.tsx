@@ -2,13 +2,17 @@ import { useDataEngine } from '@dhis2/app-runtime'
 import i18n from '@dhis2/d2-i18n'
 import { MultiSelectField, MultiSelectOption, NoticeBox } from '@dhis2/ui'
 import React, { FC, useEffect, useRef, useState } from 'react'
+import {
+    DEPARTMENT_GROUP_CODE,
+    TEST_UNITS_GROUP_CODE,
+} from '../../config/dhis2Constants'
 import LiveRegion from '../../components/LiveRegion'
 import styles from '../formLayout.module.css'
 import {
+    ORG_UNIT_ROW_FIELDS,
     OrgUnitRow,
-    OrgUnitsPage,
     desiredSelection,
-    orgUnitsQuery,
+    loadOrgUnitRows,
     pickableCodeSet,
 } from './orgUnits'
 
@@ -26,10 +30,15 @@ interface OrganisationUnitMultiSelectProps {
      * Optional org-unit group codes to *exclude* from the pickable
      * options — the complement of {@link groupCode}'s include filter. A
      * row belonging to any of these groups is dropped from the list and
-     * reconciled out of the current selection. The report forms pass
+     * reconciled out of the current selection; holding `TEST_UNITS` also
+     * drops the test departments (the ids the `IsTestunit` attribute
+     * marks, read with the load of the departments group — the group
+     * this picker is meant for — so the switch applies marks it already
+     * holds, see {@link pickableCodeSet}), which neoipcr treats as test
+     * units exactly like group members. The report forms pass
      * `TEST_UNITS` on their department picker unless "Include test data"
-     * is on, so the members of that group are offered (and stay selected)
-     * only while it is.
+     * is on, so test departments are offered (and stay selected) only
+     * while it is.
      */
     excludeGroupCodes?: string[]
     /**
@@ -76,14 +85,56 @@ interface OrganisationUnitMultiSelectProps {
      * language.
      */
     singleLabel?: string
+    /**
+     * The form takes an empty selection for **every** unit of the group.
+     * The picker then says an emptied selection out loud, but only while a
+     * "No longer selected" notice stands beside it — a choice that was
+     * empty from the start is what the field's help text asks for, and
+     * "now" would speak of a change nobody made. A form sets this only
+     * while the empty selection really covers everything: the Validation
+     * Report's form does, the Reference Report's only while neither a
+     * saved dataset nor a chosen country narrows the report; the Partner
+     * Report's form refuses an empty selection and never does.
+     */
+    emptyMeansAll?: boolean
 }
+
+/**
+ * Departments a reconciliation just removed from the selection, by the
+ * reason they left, named for the status region: `testUnit` where the
+ * exclusion of test units is why, `unavailable` for any other reason.
+ */
+interface DroppedNotice {
+    testUnit: string[]
+    unavailable: string[]
+}
+
+/** The names that stand in a notice, and behind them those that are new in it. */
+const joinNames = (standing: string[] = [], added: string[]): string[] => [
+    ...standing,
+    ...added.filter((name) => !standing.includes(name)),
+]
+
+/** Stands for the names while a notice is translated; no translation holds it. */
+const NAMES_MARK = '\uE000'
+
+/**
+ * Puts the names of departments into a translated notice that holds
+ * {@link NAMES_MARK}. They go in behind the translation, since they are
+ * metadata text: i18next would escape `&` and `/` in them to HTML entities,
+ * and it reads a value that it inserts once more, for placeholders and for
+ * nested keys.
+ */
+const withNames = (notice: string, names: string[]): string =>
+    notice.split(NAMES_MARK).join(names.join(', '))
 
 /**
  * Multi-select picker for orgUnits of a specific NeoIPC role
  * (Country / Hospital / Department). The list is filtered to
- *   - orgUnits within the current user's data-view hierarchy
- *     (`withinUserHierarchy`)
- *   - orgUnits in the role's org-unit group (the `groupCode` prop).
+ *   - orgUnits in the role's org-unit group (the `groupCode` prop)
+ *   - orgUnits within one of the current account's own capture units'
+ *     subtrees, read through `path:like:<UID>` per capture unit — see
+ *     {@link loadOrgUnitRows} for why `withinUserHierarchy` is not used.
  *
  * Role is identified by group membership, not hierarchy level — see
  * `dhis2Constants` for why level is not a stable contract.
@@ -111,13 +162,16 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     validationText,
     collapseWhenSingle = false,
     singleLabel,
+    emptyMeansAll = false,
 }) => {
     const engine = useDataEngine()
     const [rows, setRows] = useState<OrgUnitRow[] | null>(null)
     const [error, setError] = useState<Error | null>(null)
+    const [captureUnitsRead, setCaptureUnitsRead] = useState(0)
+    const [dropped, setDropped] = useState<DroppedNotice | null>(null)
 
-    // Held in a ref so a changing `onRowsLoaded` identity doesn't
-    // re-trigger the fetch effect (which keys only on engine + groupCode).
+    // Held in a ref so a changing `onRowsLoaded` identity doesn't re-trigger
+    // the fetch effect (which keys on engine and groupCode alone).
     const onRowsLoadedRef = useRef(onRowsLoaded)
     onRowsLoadedRef.current = onRowsLoaded
 
@@ -131,27 +185,20 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         let cancelled = false
         setRows(null)
         setError(null)
+        setCaptureUnitsRead(0)
+        setDropped(null)
 
-        const fetchAllPages = async (): Promise<OrgUnitRow[]> => {
-            const collected: OrgUnitRow[] = []
-            let page = 1
-            let pageCount = 1
-            do {
-                const result = (await engine.query(
-                    orgUnitsQuery(groupCode, page)
-                )) as unknown as OrgUnitsPage
-                collected.push(...result.ous.organisationUnits)
-                pageCount = result.ous.pager?.pageCount ?? 1
-                page += 1
-            } while (page <= pageCount)
-            return collected
-        }
-
-        fetchAllPages()
-            .then((all) => {
+        loadOrgUnitRows(
+            engine,
+            groupCode,
+            ORG_UNIT_ROW_FIELDS,
+            groupCode === DEPARTMENT_GROUP_CODE
+        )
+            .then((load) => {
                 if (!cancelled) {
-                    setRows(all)
-                    onRowsLoadedRef.current?.(all)
+                    setRows(load.rows)
+                    setCaptureUnitsRead(load.captureUnitsRead)
+                    onRowsLoadedRef.current?.(load.rows)
                 }
             })
             .catch((err: unknown) => {
@@ -165,6 +212,14 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
         return () => {
             cancelled = true
         }
+        // Only the departments group's load reads the test-unit marks, and
+        // reads them at once rather than on the exclusion's demand: the
+        // toggle must apply marks it already holds, so excluding test units
+        // starts no read of its own, and a read held or failed on the toggle
+        // would leave the form holding a test department the choice beside
+        // it excludes. A picker of another group cannot apply the marks, so
+        // it asks for none: a failing marks read then costs that picker
+        // nothing.
     }, [engine, groupCode])
 
     // Keep the parent's selection ⊆ the pickable options once the list has
@@ -175,6 +230,64 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     // once "Include test data" is switched off (it leaves the option set
     // via `excludeGroupCodes`).
     const excludeKey = (excludeGroupCodes ?? []).join(',')
+    const excludesTestUnits = (excludeGroupCodes ?? []).includes(
+        TEST_UNITS_GROUP_CODE
+    )
+    // What the exclusion set decides beyond the test-data switch; the
+    // unavailable half of the notice stands on exactly this, because the
+    // switch alone cannot make a department it named pickable again.
+    const nonTestExclusionKey = (excludeGroupCodes ?? [])
+        .filter((code) => code !== TEST_UNITS_GROUP_CODE)
+        .join(',')
+    // Each half of the notice of dropped codes stands on its own reason and
+    // ends with it: switching the test-data exclusion ends the half naming
+    // test departments, changing what else is excluded ends the half naming
+    // unavailable departments, and a new read ends the whole notice — what
+    // counts as unavailable only shows once the new rows have landed, and
+    // the comparison effect below restates the notice from them. The reset
+    // runs during render, keeping the previous values in state so an
+    // interrupted render cannot strand a half-reset: the exclusion gate
+    // already hides an ended half at the commit, while the all-departments
+    // sentence beside the notice is gated on this state, and react-dom
+    // flushes passive effects synchronously only after discrete input — a
+    // commit from a router transition or the promise-scheduled read would
+    // otherwise paint a frame with the sentence alone.
+    const [noticeStep, setNoticeStep] = useState({
+        nonTestExclusionKey,
+        excludesTestUnits,
+        loading: rows === null,
+    })
+    if (noticeStep.loading !== (rows === null)) {
+        setNoticeStep({
+            nonTestExclusionKey,
+            excludesTestUnits,
+            loading: rows === null,
+        })
+        setDropped(null)
+    } else if (
+        noticeStep.nonTestExclusionKey !== nonTestExclusionKey ||
+        noticeStep.excludesTestUnits !== excludesTestUnits
+    ) {
+        setNoticeStep({
+            nonTestExclusionKey,
+            excludesTestUnits,
+            loading: rows === null,
+        })
+        const keepTestUnit =
+            noticeStep.excludesTestUnits === excludesTestUnits
+        const keepUnavailable =
+            noticeStep.nonTestExclusionKey === nonTestExclusionKey
+        setDropped((previous) => {
+            if (previous === null) {
+                return null
+            }
+            const testUnit = keepTestUnit ? previous.testUnit : []
+            const unavailable = keepUnavailable ? previous.unavailable : []
+            return testUnit.length === 0 && unavailable.length === 0
+                ? null
+                : { testUnit, unavailable }
+        })
+    }
     useEffect(() => {
         if (rows === null) return
         const desired = desiredSelection(
@@ -189,6 +302,38 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
             desired.length !== selectedCodes.length ||
             desired.some((code, i) => code !== selectedCodes[i])
         if (changed) {
+            // A code the reconciliation removed left the selection under
+            // the user's eyes; name it in the status region, and name the
+            // reason — the test-unit exclusion or plain unavailability.
+            const droppedCodes = selectedCodes.filter(
+                (code) => !desired.includes(code)
+            )
+            if (droppedCodes.length > 0) {
+                const excludeTestUnits = (excludeGroupCodes ?? []).includes(
+                    TEST_UNITS_GROUP_CODE
+                )
+                const testUnit: string[] = []
+                const unavailable: string[] = []
+                for (const code of droppedCodes) {
+                    const row = (rows ?? []).find((r) => r.code === code)
+                    const isTestUnit =
+                        excludeTestUnits &&
+                        (row?.testUnitMarked === true ||
+                            (row?.organisationUnitGroups ?? []).some(
+                                (group) =>
+                                    group.code === TEST_UNITS_GROUP_CODE
+                            ))
+                    ;(isTestUnit ? testUnit : unavailable).push(
+                        row?.displayName ?? code
+                    )
+                }
+                // They join the names that stand there already. What ends a
+                // name is the end of its reason, which the reset above sees.
+                setDropped((previous) => ({
+                    testUnit: joinNames(previous?.testUnit, testUnit),
+                    unavailable: joinNames(previous?.unavailable, unavailable),
+                }))
+            }
             onChangeRef.current(desired)
         }
         // excludeGroupCodes is captured via excludeKey to avoid array-identity churn.
@@ -197,14 +342,12 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
 
     const loading = rows === null
     const loadedRows = rows ?? []
-    const rowsWithoutCode = loadedRows.filter(
-        (row) => row.code === null || row.code === ''
-    )
+    const rowsWithoutCode = loadedRows.filter((row) => !row.code)
     const pickableCodes = pickableCodeSet(loadedRows, excludeGroupCodes ?? [])
     const options = loadedRows
         .filter(
             (row): row is OrgUnitRow & { code: string } =>
-                row.code !== null && pickableCodes.has(row.code)
+                !!row.code && pickableCodes.has(row.code)
         )
         .map((row) => ({
             value: row.code,
@@ -213,7 +356,9 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                     ? `${row.parent.displayName} — ${row.displayName}`
                     : row.displayName,
         }))
-        .sort((a, b) => a.label.localeCompare(b.label))
+        // The app's language decides the collation: without it, the
+        // browser's own language orders the departments.
+        .sort((a, b) => a.label.localeCompare(b.label, i18n.language))
 
     // Decided only once the rows are in: while loading, `pickableCodes` is empty
     // and the picker would flash before collapsing.
@@ -232,14 +377,91 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                     <NoticeBox
                         warning
                         title={i18n.t(
-                            '{{count}} organisation unit(s) missing a code and not selectable',
-                            { count: rowsWithoutCode.length }
+                            '{{number}} organisation unit(s) missing a code and not selectable',
+                            // Not `count`: the build's scanner treats an
+                            // option named `count` as plural handling and
+                            // drops the call, so the string never reaches
+                            // the template.
+                            { number: rowsWithoutCode.length }
                         )}
                     >
                         {i18n.t(
                             'These org units cannot be picked because they have no `code` set in DHIS2 metadata. Ask the NeoIPC metadata maintainers to add a code so they can be included in reports.'
                         )}
                     </NoticeBox>
+                )}
+                {loading || error !== null ? null : (
+                    <>
+                        {rows.length === 0 && captureUnitsRead === 0 && (
+                            <NoticeBox>
+                                {i18n.t(
+                                    'Your account has no organisation unit assigned, so there is nothing to choose from. Please ask the NeoIPC Surveillance support team to assign one.'
+                                )}
+                            </NoticeBox>
+                        )}
+                        {dropped !== null &&
+                            dropped.testUnit.length > 0 &&
+                            // The notice states a reason that only holds
+                            // while the exclusion is on; switching test
+                            // data back in ends it without a new drop.
+                            excludesTestUnits && (
+                            <NoticeBox>
+                                {withNames(
+                                    i18n.t(
+                                        'No longer selected, because test data are not included: {{departments}}',
+                                        // `nsSeparator: false` serves the
+                                        // build's string extractor, which else
+                                        // reads the text up to the colon as a
+                                        // namespace and drops the string; the
+                                        // runtime instance has separators off.
+                                        {
+                                            departments: NAMES_MARK,
+                                            // @ts-expect-error the option's
+                                            // type declares a string; the
+                                            // extractor needs the literal
+                                            // false.
+                                            nsSeparator: false,
+                                        }
+                                    ),
+                                    dropped.testUnit
+                                )}
+                            </NoticeBox>
+                        )}
+                        {dropped !== null &&
+                            dropped.unavailable.length > 0 && (
+                                <NoticeBox>
+                                    {withNames(
+                                        i18n.t(
+                                            'No longer selected, because no longer available: {{departments}}',
+                                            {
+                                                departments: NAMES_MARK,
+                                                // @ts-expect-error the option's
+                                                // type declares a string; the
+                                                // extractor needs false as it
+                                                // is written.
+                                                nsSeparator: false,
+                                            }
+                                        ),
+                                        dropped.unavailable
+                                    )}
+                                </NoticeBox>
+                            )}
+                        {/* Only while at least one department can be
+                            picked: where none can, the empty selection is
+                            not the user's free choice, and the sentence
+                            beside it already says why nothing can be
+                            picked. */}
+                        {dropped !== null &&
+                            emptyMeansAll &&
+                            selectedCodes.length === 0 &&
+                            pickableCodes.size > 0 && (
+                                <NoticeBox>
+                                    {i18n.t(
+                                        'No department is selected now, so the report covers all of them.'
+                                    )}
+                                </NoticeBox>
+                            )}
+                    </>
                 )}
             </LiveRegion>
             <LiveRegion role="alert">
@@ -296,7 +518,9 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                         selected={selectedCodes.filter((code) =>
                             pickableCodes.has(code)
                         )}
-                        onChange={({ selected }) => onChange(selected)}
+                        onChange={({ selected }) => {
+                            onChange(selected)
+                        }}
                     >
                         {options.map((option) => (
                             <MultiSelectOption

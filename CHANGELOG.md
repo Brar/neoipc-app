@@ -29,6 +29,27 @@ Unreleased until it is versioned.
 - The pull-request checks and the release build run on Node.js 26, supported until 30 April 2029,
   instead of Node.js 20, which reached its end of life on 30 April 2026 and on which current versions
   of the build tools' dependencies no longer install. `.nvmrc` holds the version for both workflows.
+- The `i18n/en.pot` template is committed in a fixed order: the build's postbuild step
+  `scripts/sort-pot.mjs` sorts every entry and drops the extractor's date headers, so the file
+  changes only when a translatable string does, and the pull-request checks fail when the committed
+  template is not what the build wrote.
+- The report forms' department picker recognises test departments by asking for their ids — the
+  organisation units the `IsTestunit` attribute marks — and reads no attribute value. The
+  departments group's load carries the marks, so the "Include test data" switch applies them at
+  once and starts no read of its own. The exclusion itself is unchanged: a test department is
+  offered only while "Include test data" is on.
+- The department picker accounts for every departure from the selection it was given: it says so when
+  a selected department is left out because it holds test data or is no longer available, it names the
+  account's missing organisation-unit assignment where the account holds no organisation unit at all,
+  and it adds that an empty selection makes the report cover all departments — only beside a notice
+  naming what left the selection, only while at least one department can still be picked, and only
+  while the form takes an empty selection for everything:
+  the Validation Report's form always, the Reference Report's only while neither a saved dataset nor
+  a chosen country narrows the report.
+- The department, hospital, and country pickers and the names of pre-selected units read the
+  account's capture-unit subtrees up to four at a time instead of one after another — a bound on
+  each picker's own reads, so a form holding several pickers can have the sum of theirs in flight —
+  and the pickers of one form share a single `/api/me` read where each made its own.
 
 ### Removed
 
@@ -39,9 +60,23 @@ Unreleased until it is versioned.
 - The empty dataset picker of the Reference Report form and of the Partner Report's dataset selection
   where no reference dataset is stored: the notice that says so stands alone. A dataset picked before
   the list came back empty is no longer sent with the request.
+- The `yarn i18n:extract` script: its extraction wrote the template without the app manifest's
+  strings — the app title, its description, and the command-palette shortcuts — which only the
+  build's extraction carries. `yarn build` is the only writer of the template as it is committed;
+  `yarn start` and `yarn test` rewrite it unsorted, and a template in that state is never committed.
 
 ### Fixed
 
+- The department, hospital, and country pickers and the names of pre-selected units no longer come up
+  empty for an account whose capture units sit in separate subtrees: the app now reads each of the
+  account's own capture units' subtrees and joins the answers, where it had relied on DHIS2's
+  `withinUserHierarchy` filter — on 2.42.0 to 2.42.7.1 and 2.43.0 to 2.43.2.1 that filter matches
+  only organisation units holding *every* capture unit in their path, so it matched nothing
+  (repaired in 2.43.3).
+- Departments marked as test units by the `IsTestunit` attribute — which the reports' data layer
+  leaves out like `TEST_UNITS` group members do — are no longer offered by, or left in, the report
+  forms' department picker unless test data is included: one picked alone failed the render, and one
+  picked with others vanished from the report.
 - Screen readers announce the app's status, error, and success messages as they appear (WCAG 2.1,
   success criterion 4.1.3): the fields to correct after a refused generate, again at each further
   press, failed loads, the rendering of a report and its end, and uploads, deletions, and removals,
@@ -50,6 +85,13 @@ Unreleased until it is versioned.
   90-second test timeout cut that wait short, and a Partner Report PDF, which the reporting service takes
   over a minute to render in CI, failed its test while it was still rendering. The rest of a test keeps
   the 90 seconds, and in CI the whole suite stops after an hour.
+- A department row carrying no `code` at all — DHIS2 leaves the field out entirely where a unit has
+  none — is counted with the other codeless rows instead of passing the picker's guard: it is announced
+  as missing a code, stays unoffered, and can no longer reach a form as an undefined selection.
+- The organisation-unit reads are scoped to the account's own capture units even where the account data
+  hands over a capture unit without a usable id: no read goes out for such a unit, where a subtree
+  filter with nothing behind it would have matched the whole instance, and the department picker reads
+  that as the account holding no organisation unit.
 
 ## [0.3.0-alpha] - 2026-10-09
 

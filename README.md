@@ -119,10 +119,10 @@ self-contained contribution.
 Please do **not** edit `i18n/*.po` here and open a pull request. Weblate is the only writer of
 those files: it commits translations back itself, so a change made here is either overwritten or
 turns into a conflict. The template they are generated from, `i18n/en.pot`, belongs to this
-repository — `yarn build` produces it from the source and bundles the translated catalogues into
-the app. `yarn i18n:extract` alone is not a substitute: it leaves out the app title, its
-description, and the command-palette shortcuts, which only an extraction run as part of `build` or
-`start` adds.
+repository — `yarn build` produces it from the source, its postbuild step `scripts/sort-pot.mjs`
+sorts it into its fixed order and drops the two date headers, and the build bundles the
+translated catalogues into the app; the validate
+job fails when the committed template is not what a build writes.
 
 The surveillance content the reports themselves carry — the protocol, the report text, the
 infectious-agent names — is translated on the same Weblate project, under its own components.
