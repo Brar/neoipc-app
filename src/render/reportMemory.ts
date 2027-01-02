@@ -1,4 +1,4 @@
-import { createContext, useEffect } from 'react'
+import { createContext, useLayoutEffect } from 'react'
 
 // What the app last showed of each report kind, so that leaving the page and
 // coming back — through the browser's Back, a Forward, or the menu — hands
@@ -9,6 +9,8 @@ import { createContext, useEffect } from 'react'
 // page it lands on still shows that report. The app does not reload when the
 // session is lost, so the page cannot rely on a fresh document to empty this
 // store: the 401 and 403 paths call `forgetAll()` themselves.
+/** What the page hands back on arrival: which report, which values, and
+ * where the reader had read to. */
 export interface StoredReport {
     reportNumber: number
     values: unknown
@@ -17,6 +19,29 @@ export interface StoredReport {
 }
 
 const store = new Map<string, StoredReport>()
+
+/** What the reader left behind when they stepped away from a reference. */
+export interface StepEntry {
+    linkIndex: number
+    fromScroll: number
+    toScroll: number
+    reportNumber: number
+}
+
+// What each pushed step entry leads from and to, by the index the router
+// gave the entry. The report page remounts when the reader leaves it and
+// Back brings them to a step entry, so the entries belong to the session,
+// not to the mount that pushed them.
+const stepEntries = new Map<number, StepEntry>()
+
+/** Record what a pushed step entry leads from and to, by its entry index. */
+export const putStep = (index: number, entry: StepEntry): void => {
+    stepEntries.set(index, entry)
+}
+
+/** What the reader left at the entry of this index, if a step led from it. */
+export const recallStep = (index: number): StepEntry | undefined =>
+    stepEntries.get(index)
 
 // Never reset with the store: history entries written before a `forgetAll()`
 // stay in the browser's history, and a number reused after one would make
@@ -79,9 +104,14 @@ export const putScroll = (categoryId: string, scroll: number): void => {
     }
 }
 
-/** Empty the store, as the loss of the session asks. */
+/**
+ * Empty the store, as the loss of the session asks. The step entries go
+ * with it: the reports they lead through are gone with the store, and the
+ * counter goes on, so no history entry that survives can read as live.
+ */
 export const forgetAll = (): void => {
     store.clear()
+    stepEntries.clear()
 }
 
 /**
@@ -104,9 +134,13 @@ export const paneElement = (): HTMLElement | null =>
 /**
  * Hand the page back the reading position its category last had, and leave
  * the current one behind when the page is left.
+ *
+ * A layout effect, so an arrival of a followed reference — whose own entry
+ * describes a place deeper in the report, restored by `InlineHtmlReport`'s
+ * effect — runs afterwards and wins over the stored position.
  */
 export const useRememberedPane = (categoryId: string): void => {
-    useEffect(() => {
+    useLayoutEffect(() => {
         const pane = paneElement()
         const remembered = recall(categoryId)?.scroll ?? 0
         if (pane) {

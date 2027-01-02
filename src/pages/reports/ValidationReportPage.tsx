@@ -1,18 +1,46 @@
 import i18n from '@dhis2/d2-i18n'
-import React, { FC } from 'react'
+import React, { FC, useMemo } from 'react'
 import { renderValidationReport } from '../../api/reports'
 import ValidationReportForm, {
     ValidationReportFormValues,
 } from '../../forms/ValidationReportForm'
+import {
+    putValues,
+    recall,
+    ReportStepContext,
+    useRememberedPane,
+} from '../../render/reportMemory'
 import ReportResultPanel from '../../render/ReportResultPanel'
 import { useReportRender } from '../../render/useReportRender'
 
+const CATEGORY = 'reports/validation'
+
 const ValidationReportPage: FC = () => {
-    const render = useReportRender<ValidationReportFormValues>(renderValidationReport)
+    const render = useReportRender<ValidationReportFormValues>(
+        renderValidationReport,
+        CATEGORY
+    )
+    useRememberedPane(CATEGORY)
+    const stepContext = useMemo(
+        () => ({
+            categoryId: CATEGORY,
+            reportNumber: render.reportNumber,
+        }),
+        [render.reportNumber]
+    )
     return (
-        <>
+        <ReportStepContext.Provider value={stepContext}>
             <h1>{i18n.t('Validation Report')}</h1>
-            <ValidationReportForm onSubmit={render.submit} submitting={render.loading} />
+            <ValidationReportForm
+                onSubmit={render.submit}
+                submitting={render.loading}
+                initialValues={
+                    recall(CATEGORY)?.values as
+                        | ValidationReportFormValues
+                        | undefined
+                }
+                onValuesChange={(values) => putValues(CATEGORY, values)}
+            />
             <ReportResultPanel
                 loading={render.loading}
                 elapsedSeconds={render.elapsedSeconds}
@@ -20,7 +48,7 @@ const ValidationReportPage: FC = () => {
                 error={render.error}
                 downloaded={render.downloaded}
             />
-        </>
+        </ReportStepContext.Provider>
     )
 }
 

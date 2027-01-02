@@ -126,19 +126,28 @@ interface ReferenceReportFormProps {
     onSubmit?: (values: ReferenceReportFormValues) => void
     /** Disable the submit button and show a loading spinner on it. */
     submitting?: boolean
+    /** Values the returning reader left behind, in place of the defaults. */
+    initialValues?: ReferenceReportFormValues
+    /** Called with the values whenever they change, to be remembered. */
+    onValuesChange?: (values: ReferenceReportFormValues) => void
 }
 
 const ReferenceReportForm: FC<ReferenceReportFormProps> = ({
     onSubmit,
     submitting = false,
+    initialValues,
+    onValuesChange,
 }) => {
     const { referenceDataSets } = useAppContext()
     const { presets, presetsError, locales, localesError } = useReportConfig('reference-report')
     const { isAdmin } = useAuthorities()
     const countryNames = useOrgUnitNames(COUNTRY_GROUP_CODE)
     const [values, setValues] = useState<ReferenceReportFormValues>(
-        defaultValues
+        initialValues ?? defaultValues
     )
+    useEffect(() => {
+        onValuesChange?.(values)
+    }, [values, onValuesChange])
     const [preset, setPreset] = useState<string>('default')
     // Client-side preconditions are only surfaced after the first Generate
     // attempt, then re-evaluated live as the user fixes each field. The

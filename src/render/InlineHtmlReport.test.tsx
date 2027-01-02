@@ -1,8 +1,9 @@
 import React, { act } from 'react'
 import { createRoot, Root } from 'react-dom/client'
-import { HashRouter, Navigate, Route, Routes } from 'react-router-dom'
+import type { NavigateFunction } from 'react-router-dom'
+import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import InlineHtmlReport, { REPORT_CONTAINER_ID } from './InlineHtmlReport'
-import { ReportStepContext } from './reportMemory'
+import { forgetAll, ReportStepContext } from './reportMemory'
 
 // Jest 27 ignores the `exports` map through which KaTeX publishes its
 // auto-render entry point; typesetting the report's math is not what these
@@ -300,6 +301,9 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
     let host: HTMLDivElement
     let pane: HTMLElement
     let root: Root
+    // The suite replaces the prototype's `scrollIntoView`; hand it back when
+    // done, so a later suite sees what it would without this one.
+    const originalScrollIntoView = Element.prototype.scrollIntoView
 
     // Two links to one section, and a third to a place whose id could name a
     // patient. Each target carries the position its heading would occupy.
@@ -311,8 +315,17 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
 <h2 id="patient-P-12345" data-pos="1000">The patient</h2>
 `
 
+    // A way for a test to push a hand-written history state, as a reader who
+    // edited the saved history would leave it.
+    let navigateTo: NavigateFunction
+    const StateWriter = () => {
+        navigateTo = useNavigate()
+        return null
+    }
+
     const App = ({ reportNumber }: { reportNumber: number | null }) => (
         <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <StateWriter />
             <ReportStepContext.Provider
                 value={{ categoryId: 'reports/validation', reportNumber }}
             >
@@ -321,6 +334,7 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
                         path="/reports/validation"
                         element={<InlineHtmlReport fragmentHtml={STEP_FIXTURE} />}
                     />
+                    <Route path="/elsewhere" element={<p id="elsewhere-page">Elsewhere</p>} />
                 </Routes>
             </ReportStepContext.Provider>
         </HashRouter>
@@ -345,6 +359,10 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
             pane.scrollTop = pos === null ? pane.scrollTop : Number(pos)
         }
         window.location.hash = '#/reports/validation'
+        // Enter the report on a fresh history entry: the walk must not
+        // start on an entry an earlier test's walk left under the reader.
+        window.history.replaceState(null, '', window.location.href)
+        forgetAll()
         host = document.createElement('div')
         document.body.appendChild(host)
         root = createRoot(host)
@@ -354,6 +372,7 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
         act(() => root.unmount())
         host.remove()
         pane.remove()
+        Element.prototype.scrollIntoView = originalScrollIntoView
     })
 
     const element = (id: string): HTMLElement => {
@@ -372,9 +391,14 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
         })
     }
 
-    const step = (): void =>
+    // A navigation settles on the task after the click, and the router's
+    // startTransition can commit a task later still; a few rounds, so a
+    // loaded worker is never read before the arrival committed.
+    const step = (): Promise<void> =>
         act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 20))
+            for (let round = 0; round < 4; round++) {
+                await new Promise((resolve) => setTimeout(resolve, 20))
+            }
         })
 
     it('brings Back to the place the followed reference left from', async () => {
@@ -434,6 +458,11 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
         await step()
         expect(window.location.hash).toBe('#/reports/validation')
         expect(JSON.stringify(window.history.state)).not.toMatch('patient-P-12345')
+        // The arrival guards read the router's own state; this pins that an
+        // entry the router pushed carries its `idx`.
+        expect(window.history.state).toEqual(
+            expect.objectContaining({ idx: expect.any(Number) })
+        )
 
         act(() => window.history.back())
         await step()
@@ -441,6 +470,81 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
         await step()
         expect(window.location.hash).toBe('#/reports/validation')
         expect(JSON.stringify(window.history.state)).not.toMatch('patient-P-12345')
+    })
+
+    // The menu can carry the reader away and Back bring them to a step entry
+    // of a report page that has remounted in between; what the step left
+    // behind belongs to the report, not to the mount that pushed it.
+    it('brings two Backs home after the reader left the page and returned', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+        pane.scrollTop = 500
+
+        follow('l-a')
+        await step()
+        expect(pane.scrollTop).toBe(700)
+
+        // Away to another page and back, the way the menu navigates.
+        act(() => {
+            window.location.hash = '#/elsewhere'
+        })
+        await step()
+        act(() => {
+            window.location.hash = '#/reports/validation'
+        })
+        await step()
+
+        // Back through the other page — the report remounts, the entries of
+        // the step older than this mount are not with it.
+        act(() => window.history.back())
+        await step()
+        expect(host.querySelector('#elsewhere-page')).not.toBeNull()
+
+        // Back onto the step entry: the place its reference leads to.
+        act(() => window.history.back())
+        await step()
+        expect(pane.scrollTop).toBe(700)
+        expect(document.activeElement).toBe(element('shared'))
+
+        // Back again onto its origin: where the reader followed from.
+        act(() => window.history.back())
+        await step()
+        expect(window.location.hash).toBe('#/reports/validation')
+        expect(pane.scrollTop).toBe(500)
+        expect(document.activeElement).toBe(element('l-a'))
+    })
+
+    // A hand-written history entry: the shape of a step entry, naming the
+    // report on screen, but a link the report does not show. It moves
+    // nothing — an edited entry must not be able to place the pane wherever
+    // it likes.
+    it('moves nothing for an entry that names a link the report does not show', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+        pane.scrollTop = 700
+
+        act(() => {
+            navigateTo(
+                { pathname: '/reports/validation', search: '' },
+                {
+                    state: {
+                        kind: 'neoipc-report-step',
+                        linkIndex: 99,
+                        fromScroll: 500,
+                        toScroll: 1234,
+                        reportNumber: 1,
+                    },
+                }
+            )
+        })
+        await step()
+        // A plain entry above it, so Back arrives at the hand-written one.
+        act(() => {
+            navigateTo({ pathname: '/reports/validation', search: '' })
+        })
+        await step()
+        act(() => window.history.back())
+        await step()
+
+        expect(pane.scrollTop).toBe(700)
     })
 
     it('leaves the entry of a replaced report inert', async () => {

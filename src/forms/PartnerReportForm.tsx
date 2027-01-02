@@ -145,17 +145,28 @@ interface PartnerReportFormProps {
     onSubmit?: (values: PartnerReportFormValues) => void
     /** Disable the submit button and show a loading spinner on it. */
     submitting?: boolean
+    /** Values the returning reader left behind, in place of the defaults. */
+    initialValues?: PartnerReportFormValues
+    /** Called with the values whenever they change, to be remembered. */
+    onValuesChange?: (values: PartnerReportFormValues) => void
 }
 
 const PartnerReportForm: FC<PartnerReportFormProps> = ({
     onSubmit,
     submitting = false,
+    initialValues,
+    onValuesChange,
 }) => {
     const { presets, presetsError, locales, localesError } = useReportConfig('partner-report')
     const { referenceDataSets } = useAppContext()
     const { isAdmin } = useAuthorities()
     const countryNames = useOrgUnitNames(COUNTRY_GROUP_CODE)
-    const [values, setValues] = useState<PartnerReportFormValues>(defaultValues)
+    const [values, setValues] = useState<PartnerReportFormValues>(
+        initialValues ?? defaultValues
+    )
+    useEffect(() => {
+        onValuesChange?.(values)
+    }, [values, onValuesChange])
     const [preset, setPreset] = useState<string>('default')
     // Benchmark selection: 'auto' derives the dataset from the partner's
     // settings; 'manual' opens the faceted picker for override.

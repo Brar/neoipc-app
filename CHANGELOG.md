@@ -10,6 +10,15 @@ Unreleased until it is versioned.
 
 ## [Unreleased]
 
+### Added
+
+- A report survives the trip away: leaving a report's page and returning — through the browser's
+  Back or Forward, or through the menu — hands the reader the same rendered report, the same form
+  values, and the same place in the page. A reference followed inside a report stands on an entry
+  of the browser's history of its own, so Back returns to the place its reader stood when they
+  followed it, with the followed reference in view. A run that failed, or one that left the page
+  as a download, leaves no report to bring back.
+
 ## [0.4.0-alpha] - 2027-01-02
 
 ### Added

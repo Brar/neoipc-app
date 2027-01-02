@@ -1,7 +1,9 @@
 import { useConfig } from '@dhis2/app-runtime'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { NeoipcReportingError } from '../api/neoipcReporting'
 import { enrichError } from '../api/problemDetails'
 import { downloadBlob, RenderResult } from '../api/reports'
+import { forgetAll, putResult, recall } from './reportMemory'
 
 interface UseReportRenderState {
     loading: boolean
@@ -18,6 +20,12 @@ interface UseReportRenderState {
 }
 
 interface UseReportRender<TValues> extends UseReportRenderState {
+    /**
+     * The number the report store holds for the report this page shows, or
+     * null where it shows none. The page hands it to `ReportStepContext`, so
+     * a history entry written for another report can stand inert.
+     */
+    reportNumber: number | null
     submit: (values: TValues) => Promise<void>
     reset: () => void
 }
@@ -42,19 +50,47 @@ interface UseReportRender<TValues> extends UseReportRenderState {
  * `elapsedSeconds` ticks every second while loading; the long-poll
  * UX in the result panel uses it to reassure the user that a slow
  * render (a large dataset) is still alive.
+ *
+ * The visible result is also kept in the report store under
+ * `categoryId` (which the page fixes to its own route), so a reader who
+ * leaves the page and comes back through Back, Forward, or the menu is
+ * handed the same report; every run that ends without a visible result
+ * — a download, an error, a reset — clears it, leaving nothing to bring
+ * back. A run that loses the session empties the whole store, as the
+ * app does not reload and cannot rely on a fresh document to do it.
+ * Each newer action — a further submit, a reset, leaving the page —
+ * retires the runs before it: a late answer of a retired run reaches
+ * neither the state nor the store.
  */
 export const useReportRender = <TValues>(
-    render: (baseUrl: string, values: TValues) => Promise<RenderResult>
+    render: (baseUrl: string, values: TValues) => Promise<RenderResult>,
+    categoryId: string
 ): UseReportRender<TValues> => {
     const { baseUrl } = useConfig()
-    const [state, setState] = useState<UseReportRenderState>({
-        loading: false,
-        elapsedSeconds: 0,
-        result: null,
-        error: null,
-        downloaded: false,
+    const [state, setState] = useState<UseReportRenderState>(() => {
+        const remembered = recall(categoryId)
+        return {
+            loading: false,
+            elapsedSeconds: 0,
+            result:
+                (remembered?.result as
+                    | Extract<RenderResult, { format: 'html' }>
+                    | null) ?? null,
+            error: null,
+            downloaded: false,
+        }
+    })
+    const [reportNumber, setReportNumber] = useState<number | null>(() => {
+        const remembered = recall(categoryId)
+        return remembered && remembered.result !== null
+            ? remembered.reportNumber
+            : null
     })
     const intervalRef = useRef<number | null>(null)
+    // Every submit, every reset, and leaving the page takes a fresh number;
+    // a run whose number a newer action has retired writes nothing, so a
+    // slow answer cannot overwrite — or clear — what a newer one gave.
+    const runIdRef = useRef(0)
 
     const stopTimer = useCallback(() => {
         if (intervalRef.current !== null) {
@@ -63,10 +99,17 @@ export const useReportRender = <TValues>(
         }
     }, [])
 
-    useEffect(() => stopTimer, [stopTimer])
+    useEffect(
+        () => () => {
+            runIdRef.current += 1
+            stopTimer()
+        },
+        [stopTimer]
+    )
 
     const submit = useCallback(
         async (values: TValues) => {
+            const runId = (runIdRef.current += 1)
             stopTimer()
             const start = Date.now()
             setState({
@@ -91,9 +134,12 @@ export const useReportRender = <TValues>(
 
             try {
                 const rendered = await render(baseUrl, values)
+                if (runIdRef.current !== runId) return
                 stopTimer()
                 if (rendered.format !== 'html') {
                     downloadBlob(rendered.blob, rendered.suggestedFileName)
+                    putResult(categoryId, null)
+                    setReportNumber(null)
                     setState({
                         loading: false,
                         elapsedSeconds: 0,
@@ -102,6 +148,7 @@ export const useReportRender = <TValues>(
                         downloaded: true,
                     })
                 } else {
+                    setReportNumber(putResult(categoryId, rendered))
                     setState({
                         loading: false,
                         elapsedSeconds: 0,
@@ -111,21 +158,36 @@ export const useReportRender = <TValues>(
                     })
                 }
             } catch (err) {
+                if (runIdRef.current !== runId) return
                 stopTimer()
+                if (
+                    err instanceof NeoipcReportingError &&
+                    (err.response.status === 401 || err.response.status === 403)
+                ) {
+                    forgetAll()
+                } else {
+                    putResult(categoryId, null)
+                }
+                setReportNumber(null)
+                const error = await enrichError(err)
+                if (runIdRef.current !== runId) return
                 setState({
                     loading: false,
                     elapsedSeconds: 0,
                     result: null,
-                    error: await enrichError(err),
+                    error,
                     downloaded: false,
                 })
             }
         },
-        [baseUrl, render, stopTimer]
+        [baseUrl, categoryId, render, stopTimer]
     )
 
     const reset = useCallback(() => {
+        runIdRef.current += 1
         stopTimer()
+        putResult(categoryId, null)
+        setReportNumber(null)
         setState({
             loading: false,
             elapsedSeconds: 0,
@@ -133,7 +195,7 @@ export const useReportRender = <TValues>(
             error: null,
             downloaded: false,
         })
-    }, [stopTimer])
+    }, [categoryId, stopTimer])
 
-    return { ...state, submit, reset }
+    return { ...state, reportNumber, submit, reset }
 }

@@ -2,7 +2,7 @@ import renderMathInElement from 'katex/contrib/auto-render'
 import 'katex/dist/katex.min.css'
 import React, { FC, useContext, useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
-import { paneElement, ReportStepContext } from './reportMemory'
+import { paneElement, putStep, recallStep, ReportStepContext } from './reportMemory'
 
 /**
  * Container id the backend's fragment-mode transformer prefix-scopes
@@ -93,21 +93,15 @@ const findFragmentTarget = (container: HTMLElement, fragment: string): HTMLEleme
 }
 
 /**
- * Scroll the target of a link to a place in the report into view and hand it
- * the focus, the way a skip link does, so keyboard and screen-reader users
- * continue from there; the browser's own fragment navigation would focus
- * nothing for a section. A target the focus does not reach gains
- * `tabindex="-1"`, which makes it focusable without adding it to the Tab
- * order, and is focused again. One that takes the focus already, such as the
- * footnote reference a footnote's back-link returns to, keeps its place in
- * that order. Whether the focus arrived is what decides, not `tabIndex`,
+ * Hand `target` the focus without moving the view. A target that cannot take
+ * it gains `tabindex="-1"`, which makes it focusable without adding it to the
+ * Tab order, and is focused again. One that takes the focus already, such as
+ * the footnote reference a footnote's back-link returns to, keeps its place
+ * in that order. Whether the focus arrived is what decides, not `tabIndex`,
  * which reports 0 for some elements that cannot take it, an `a` without
  * `href` among them.
  */
-const focusFragmentTarget = (container: HTMLElement, fragment: string): void => {
-    const target = findFragmentTarget(container, fragment)
-    if (!target) return
-    target.scrollIntoView({ block: 'start' })
+const focusWithoutScroll = (target: HTMLElement): void => {
     target.focus({ preventScroll: true })
     if (document.activeElement !== target) {
         target.setAttribute('tabindex', '-1')
@@ -116,58 +110,57 @@ const focusFragmentTarget = (container: HTMLElement, fragment: string): void => 
 }
 
 /**
- * Follow a link in the report without the app losing the report. Delegated
- * from the report's container, so it also covers links the report's own
- * scripts add after it is rendered; an SVG link counts as well, with its
- * address in `href` or `xlink:href`.
- *
- * - A link to a place in the report is followed in place. The app routes on
- *   the URL's fragment (`#/reports/…`), so letting the browser follow
- *   `href="#sec-problem-details-3"` would hand the router a route that does
- *   not exist, and its fallback redirect would unmount the page and discard
- *   the report.
- * - A web link that leaves the report, such as a patient's Tracker Capture
- *   dashboard, opens in a new tab: following it in place would replace the
- *   app. The tab is opened here, with the browser's own navigation
- *   cancelled, so each click opens exactly one tab; `noopener` keeps the
- *   opened page from reaching back into the app through `window.opener`.
- *
- * Both take over a click whatever its modifier keys, and a middle click,
- * which arrives as `auxclick`. For a link to a place in the report that is
- * necessary: a browser left to handle either would open the app's own
- * address in a new tab, which lands on its first page rather than on the
- * report. A web link is treated the same way, so every tab opened for one is
- * opened here with `noopener`. The browser still chooses the kind of tab or
- * window from the modifier keys: Chromium opens a background tab for a
- * Ctrl-click and a new window for a Shift-click, as it does for the link
- * itself.
- *
- * A link with a `download` attribute to an address of the app's own origin is
- * left to the browser, which saves the file rather than showing it in a tab;
- * for any other origin browsers ignore the attribute, so such a link is a web
- * link like any other. Other buttons, and links of any other scheme, are left
- * to the browser, and a click a script of the report has already cancelled is
- * left to that script.
+ * Scroll the target of a link to a place in the report into view and hand it
+ * the focus, the way a skip link does, so keyboard and screen-reader users
+ * continue from there; the browser's own fragment navigation would focus
+ * nothing for a section. An arrival whose history entry already says where
+ * the pane stands passes `scrollIntoView` as `false` and only takes the
+ * focus, so the pane is not moved twice.
  */
-const followLink = (event: MouseEvent): void => {
-    if (event.defaultPrevented) return
-    if (event.type === 'auxclick' && event.button !== 1) return
-    const container = event.currentTarget
-    if (!(container instanceof HTMLElement) || !(event.target instanceof Element)) return
-    const link = event.target.closest('a')
-    if (!link || !container.contains(link)) return
-    const address = linkAddress(link)
-    if (address === null) return
+const focusFragmentTarget = (
+    container: HTMLElement,
+    fragment: string,
+    scrollIntoView = true,
+): void => {
+    const target = findFragmentTarget(container, fragment)
+    if (!target) return
+    if (scrollIntoView) target.scrollIntoView({ block: 'start' })
+    focusWithoutScroll(target)
+}
 
-    if (address.startsWith('#')) {
-        event.preventDefault()
-        focusFragmentTarget(container, address.slice(1))
-        return
+/**
+ * What a history entry pushed for a followed reference carries. Numbers
+ * only: a place in the report is named by an id that could be a patient's,
+ * and that id must never reach the address or the saved history — the
+ * entry says which link was followed and how far the pane stood before and
+ * after, and the reader's Back and Forward find the places again from the
+ * rendered report itself. `reportNumber` is the store's (`reportMemory`):
+ * an entry names the report it was written for and stands inert on any
+ * other.
+ */
+interface ReportStepState {
+    kind: typeof REPORT_STEP_STATE
+    linkIndex: number
+    fromScroll: number
+    toScroll: number
+    reportNumber: number
+}
+
+const REPORT_STEP_STATE = 'neoipc-report-step'
+
+/**
+ * The position of the browser's current entry as the router numbers it, or
+ * `null` for an entry the router did not write. The router stores
+ * `{usr, key, idx}` with every entry of its own and rewrites the entry it
+ * starts on, so within one router's life the number is exact.
+ */
+const historyStateIndex = (): number | null => {
+    const state: unknown = window.history.state
+    if (state !== null && typeof state === 'object' && 'idx' in state) {
+        const idx = (state as { idx: unknown }).idx
+        return typeof idx === 'number' ? idx : null
     }
-    const leaving = leavingWebAddress(address)
-    if (leaving === null || isHonouredDownload(link, leaving)) return
-    event.preventDefault()
-    window.open(leaving, '_blank', 'noopener,noreferrer')
+    return null
 }
 
 /**
@@ -223,6 +216,118 @@ const markLeavingLinks = (container: HTMLElement): void => {
  */
 const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
     const containerRef = useRef<HTMLDivElement>(null)
+    const stepContext = useContext(ReportStepContext)
+    const location = useLocation()
+    const navigate = useNavigate()
+    const navigationType = useNavigationType()
+
+    // The step entries themselves are the store's, keyed by the index the
+    // router gave each pushed entry; this instance tracks only the index it
+    // last observed. An entry the reader left a step from carries the number
+    // of the step entry they pushed, and the arrival is that departure only
+    // where it sits exactly one before the entry observed last.
+    const observedIndex = useRef<number | null>(null)
+    // The router gives its first entry no key of its own, so Back to it
+    // re-presents the key the page mounted under; the location object
+    // identity is what tells a new arrival from a re-render, because the
+    // router builds a fresh object for every navigation.
+    const appliedLocation = useRef<unknown>(undefined)
+
+    /**
+     * Follow a link in the report without the app losing the report.
+     * Delegated from the report's container, so it also covers links the
+     * report's own scripts add after it is rendered; an SVG link counts as
+     * well, with its address in `href` or `xlink:href`.
+     *
+     * - A link to a place in the report is followed in place: the app routes
+     *   on the URL's fragment (`#/reports/…`), so letting the browser follow
+     *   `href="#sec-problem-details-3"` would hand the router a route that
+     *   does not exist, and its fallback redirect would unmount the page and
+     *   discard the report. Once the page belongs to a rendered report (the
+     *   step context), the follow also pushes a history entry for the step —
+     *   same address, numbers only — so the browser's Back returns to where
+     *   the reader read from and Forward leads to the place again.
+     * - A web link that leaves the report, such as a patient's Tracker
+     *   Capture dashboard, opens in a new tab: following it in place would
+     *   replace the app. The tab is opened here, with the browser's own
+     *   navigation cancelled, so each click opens exactly one tab; `noopener`
+     *   keeps the opened page from reaching back into the app through
+     *   `window.opener`.
+     *
+     * Both take over a click whatever its modifier keys, and a middle click,
+     * which arrives as `auxclick`. For a link to a place in the report that
+     * is necessary: a browser left to handle either would open the app's own
+     * address in a new tab, which lands on its first page rather than on the
+     * report. A web link is treated the same way, so every tab opened for one
+     * is opened here with `noopener`. The browser still chooses the kind of
+     * tab or window from the modifier keys: Chromium opens a background tab
+     * for a Ctrl-click and a new window for a Shift-click, as it does for the
+     * link itself.
+     *
+     * A link with a `download` attribute to an address of the app's own
+     * origin is left to the browser, which saves the file rather than showing
+     * it in a tab; for any other origin browsers ignore the attribute, so
+     * such a link is a web link like any other. Other buttons, and links of
+     * any other scheme, are left to the browser, and a click a script of the
+     * report has already cancelled is left to that script.
+     *
+     * The handler reads the router's current location and this instance's
+     * entries, which a listener attached once per fragment could not: it is
+     * held in a ref and dispatched through a stable shim.
+     */
+    const followRef = useRef<(event: MouseEvent) => void>(() => {})
+    const dispatchFollow = useRef((event: MouseEvent) => followRef.current(event))
+        .current
+    followRef.current = (event: MouseEvent): void => {
+        if (event.defaultPrevented) return
+        if (event.type === 'auxclick' && event.button !== 1) return
+        const container = event.currentTarget
+        if (!(container instanceof HTMLElement) || !(event.target instanceof Element)) return
+        const link = event.target.closest('a')
+        if (!link || !container.contains(link)) return
+        const address = linkAddress(link)
+        if (address === null) return
+
+        if (address.startsWith('#')) {
+            event.preventDefault()
+            const reportNumber = stepContext?.reportNumber
+            if (reportNumber === undefined || reportNumber === null) {
+                focusFragmentTarget(container, address.slice(1))
+                return
+            }
+            const pane = paneElement()
+            const fromScroll = pane?.scrollTop ?? 0
+            focusFragmentTarget(container, address.slice(1))
+            const linkIndex = Array.from(container.querySelectorAll('a')).indexOf(link)
+            const toScroll = pane?.scrollTop ?? fromScroll
+            const state: ReportStepState = {
+                kind: REPORT_STEP_STATE,
+                linkIndex,
+                fromScroll,
+                toScroll,
+                reportNumber,
+            }
+            navigate(
+                { pathname: location.pathname, search: location.search },
+                { state },
+            )
+            const pushedIndex = historyStateIndex()
+            if (pushedIndex !== null && linkIndex >= 0) {
+                putStep(pushedIndex, {
+                    linkIndex,
+                    fromScroll,
+                    toScroll,
+                    reportNumber,
+                })
+                observedIndex.current = pushedIndex
+            }
+            return
+        }
+        const leaving = leavingWebAddress(address)
+        if (leaving === null || isHonouredDownload(link, leaving)) return
+        event.preventDefault()
+        window.open(leaving, '_blank', 'noopener,noreferrer')
+    }
 
     useEffect(() => {
         const container = containerRef.current
@@ -232,8 +337,8 @@ const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
         container.innerHTML = fragmentHtml
         typesetMath(container)
         markLeavingLinks(container)
-        container.addEventListener('click', followLink)
-        container.addEventListener('auxclick', followLink)
+        container.addEventListener('click', dispatchFollow)
+        container.addEventListener('auxclick', dispatchFollow)
 
         const reExecute = async () => {
             const scripts = Array.from(container.querySelectorAll('script'))
@@ -249,11 +354,64 @@ const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
 
         return () => {
             cancelled = true
-            container.removeEventListener('click', followLink)
-            container.removeEventListener('auxclick', followLink)
+            container.removeEventListener('click', dispatchFollow)
+            container.removeEventListener('auxclick', dispatchFollow)
             container.innerHTML = ''
         }
-    }, [fragmentHtml])
+    }, [fragmentHtml, dispatchFollow])
+
+    // Declared after the effect above so the report is in the container by
+    // the time an arrival looks a link up in it. The location object
+    // identity, noted at `appliedLocation`, is what makes an arrival apply
+    // exactly once.
+    useEffect(() => {
+        if (navigationType !== 'POP') return
+        if (appliedLocation.current === location) return
+        appliedLocation.current = location
+        const index = historyStateIndex()
+        const observed = observedIndex.current
+        observedIndex.current = index
+
+        const container = containerRef.current
+        const pane = paneElement()
+        const reportNumber = stepContext?.reportNumber ?? null
+        const state = location.state as ReportStepState | null
+        if (state !== null && typeof state === 'object' && state.kind === REPORT_STEP_STATE) {
+            // An arrival at a step entry, from Back or Forward alike: the
+            // place its reference leads to, and the focus there — without
+            // scrolling twice, the pane takes the recorded position.
+            if (state.reportNumber !== reportNumber || container === null) return
+            const link = Array.from(container.querySelectorAll('a'))[state.linkIndex]
+            // An entry that names a link the report does not show — a
+            // hand-written entry, or one older than the anchors it was
+            // written against — moves nothing: the pane takes a place only
+            // where the report itself offers the reference.
+            if (link === undefined) return
+            const target = linkAddress(link)
+            if (pane) pane.scrollTop = state.toScroll
+            if (target !== null && target.startsWith('#')) {
+                focusFragmentTarget(container, target.slice(1), false)
+            }
+            return
+        }
+        // A plain entry one before the last observed: the reader stepped
+        // back from a step of this very report, and stands again where they
+        // read from, at the reference they followed.
+        if (
+            container === null ||
+            index === null ||
+            observed === null ||
+            index !== observed - 1
+        ) {
+            return
+        }
+        const step = recallStep(observed)
+        if (step === undefined || step.reportNumber !== reportNumber) return
+        const link = Array.from(container.querySelectorAll('a'))[step.linkIndex]
+        if (link === undefined) return
+        if (pane) pane.scrollTop = step.fromScroll
+        focusWithoutScroll(link)
+    }, [navigationType, location, stepContext])
 
     return <div id={REPORT_CONTAINER_ID} dir="auto" ref={containerRef} />
 }

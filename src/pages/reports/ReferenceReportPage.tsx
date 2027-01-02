@@ -1,17 +1,27 @@
 import i18n from '@dhis2/d2-i18n'
-import React, { FC, useEffect } from 'react'
+import React, { FC, useEffect, useMemo } from 'react'
 import { useAppContext } from '../../AppContext'
 import { renderReferenceReport } from '../../api/reports'
 import ReferenceReportForm, {
     ReferenceReportFormValues,
 } from '../../forms/ReferenceReportForm'
+import {
+    putValues,
+    recall,
+    ReportStepContext,
+    useRememberedPane,
+} from '../../render/reportMemory'
 import ReportResultPanel from '../../render/ReportResultPanel'
 import { useReportRender } from '../../render/useReportRender'
 
+const CATEGORY = 'reports/reference'
+
 const ReferenceReportPage: FC = () => {
     const render = useReportRender<ReferenceReportFormValues>(
-        renderReferenceReport
+        renderReferenceReport,
+        CATEGORY
     )
+    useRememberedPane(CATEGORY)
     const { reloadReferenceDataSets } = useAppContext()
     // Refresh the benchmark listing on entry so datasets uploaded out of band
     // (the play seed, another admin's session) appear without a full reload —
@@ -19,12 +29,22 @@ const ReferenceReportPage: FC = () => {
     useEffect(() => {
         void reloadReferenceDataSets().catch(() => {})
     }, [reloadReferenceDataSets])
+    const stepContext = useMemo(
+        () => ({ categoryId: CATEGORY, reportNumber: render.reportNumber }),
+        [render.reportNumber]
+    )
     return (
-        <>
+        <ReportStepContext.Provider value={stepContext}>
             <h1>{i18n.t('Reference Report')}</h1>
             <ReferenceReportForm
                 onSubmit={render.submit}
                 submitting={render.loading}
+                initialValues={
+                    recall(CATEGORY)?.values as
+                        | ReferenceReportFormValues
+                        | undefined
+                }
+                onValuesChange={(values) => putValues(CATEGORY, values)}
             />
             <ReportResultPanel
                 loading={render.loading}
@@ -33,7 +53,7 @@ const ReferenceReportPage: FC = () => {
                 error={render.error}
                 downloaded={render.downloaded}
             />
-        </>
+        </ReportStepContext.Provider>
     )
 }
 
