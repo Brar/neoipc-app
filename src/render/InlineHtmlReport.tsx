@@ -1,6 +1,12 @@
 import renderMathInElement from 'katex/contrib/auto-render'
 import 'katex/dist/katex.min.css'
-import React, { FC, useContext, useEffect, useRef } from 'react'
+import React, {
+    FC,
+    useContext,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+} from 'react'
 import { useLocation, useNavigate, useNavigationType } from 'react-router-dom'
 import { paneElement, putStep, recallStep, ReportStepContext } from './reportMemory'
 
@@ -151,8 +157,9 @@ const REPORT_STEP_STATE = 'neoipc-report-step'
 /**
  * The position of the browser's current entry as the router numbers it, or
  * `null` for an entry the router did not write. The router stores
- * `{usr, key, idx}` with every entry of its own and rewrites the entry it
- * starts on, so within one router's life the number is exact.
+ * `{usr, key, idx}` with every entry of its own and numbers the entry it
+ * starts on when none is stored there, so the number belongs to the entry
+ * itself and is exact across reloads, not only within one router's life.
  */
 const historyStateIndex = (): number | null => {
     const state: unknown = window.history.state
@@ -329,7 +336,12 @@ const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
         window.open(leaving, '_blank', 'noopener,noreferrer')
     }
 
-    useEffect(() => {
+    // A layout effect on purpose: a page's own layout effects —
+    // `useRememberedPane` handing the pane its reading position back —
+    // run only after the children's have, and a pane holds a place only
+    // once there is content deep enough to reach it. As a passive effect
+    // the restore would find the container empty and clamp to its top.
+    useLayoutEffect(() => {
         const container = containerRef.current
         if (!container) return
 
@@ -363,7 +375,9 @@ const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
     // Declared after the effect above so the report is in the container by
     // the time an arrival looks a link up in it. The location object
     // identity, noted at `appliedLocation`, is what makes an arrival apply
-    // exactly once.
+    // exactly once. The router reports 'POP' on the very first mount as
+    // well; the departure record needs `observed`, which no mount has yet,
+    // so a mount restores through the arrived-at entry's own state alone.
     useEffect(() => {
         if (navigationType !== 'POP') return
         if (appliedLocation.current === location) return
@@ -375,11 +389,38 @@ const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
         const container = containerRef.current
         const pane = paneElement()
         const reportNumber = stepContext?.reportNumber ?? null
+        // A Back from a step of this very report arrives exactly one entry
+        // before the last observed: the reader stands again where they read
+        // from, at the reference they followed, and the record of that
+        // departure decides — whatever state the arrived-at entry itself
+        // carries. In a chain of two followed references, the first and the
+        // second, the entry between them was pushed by the first and its
+        // own state describes the first; a Back onto it undoes the second,
+        // it does not replay the first.
+        if (
+            container !== null &&
+            index !== null &&
+            observed !== null &&
+            index === observed - 1
+        ) {
+            const step = recallStep(observed)
+            if (step !== undefined && step.reportNumber === reportNumber) {
+                const link = Array.from(container.querySelectorAll('a'))[
+                    step.linkIndex
+                ]
+                if (link !== undefined) {
+                    if (pane) pane.scrollTop = step.fromScroll
+                    focusWithoutScroll(link)
+                    return
+                }
+            }
+        }
         const state = location.state as ReportStepState | null
         if (state !== null && typeof state === 'object' && state.kind === REPORT_STEP_STATE) {
-            // An arrival at a step entry, from Back or Forward alike: the
-            // place its reference leads to, and the focus there — without
-            // scrolling twice, the pane takes the recorded position.
+            // Any other arrival at a step entry — a Forward, a jump over
+            // entries, a return to a remounted page: the place its
+            // reference leads to, and the focus there — without scrolling
+            // twice, the pane takes the recorded position.
             if (state.reportNumber !== reportNumber || container === null) return
             const link = Array.from(container.querySelectorAll('a'))[state.linkIndex]
             // An entry that names a link the report does not show — a
@@ -392,25 +433,7 @@ const InlineHtmlReport: FC<InlineHtmlReportProps> = ({ fragmentHtml }) => {
             if (target !== null && target.startsWith('#')) {
                 focusFragmentTarget(container, target.slice(1), false)
             }
-            return
         }
-        // A plain entry one before the last observed: the reader stepped
-        // back from a step of this very report, and stands again where they
-        // read from, at the reference they followed.
-        if (
-            container === null ||
-            index === null ||
-            observed === null ||
-            index !== observed - 1
-        ) {
-            return
-        }
-        const step = recallStep(observed)
-        if (step === undefined || step.reportNumber !== reportNumber) return
-        const link = Array.from(container.querySelectorAll('a'))[step.linkIndex]
-        if (link === undefined) return
-        if (pane) pane.scrollTop = step.fromScroll
-        focusWithoutScroll(link)
     }, [navigationType, location, stepContext])
 
     return <div id={REPORT_CONTAINER_ID} dir="auto" ref={containerRef} />

@@ -6,6 +6,7 @@ import ReferenceReportForm, {
     ReferenceReportFormValues,
 } from '../../forms/ReferenceReportForm'
 import {
+    putAux,
     putValues,
     recall,
     ReportStepContext,
@@ -45,6 +46,10 @@ const ReferenceReportPage: FC = () => {
                         | undefined
                 }
                 onValuesChange={(values) => putValues(CATEGORY, values)}
+                initialPreset={
+                    recall(CATEGORY)?.aux?.preset as string | undefined
+                }
+                onPresetChange={(preset) => putAux(CATEGORY, { preset })}
             />
             <ReportResultPanel
                 loading={render.loading}

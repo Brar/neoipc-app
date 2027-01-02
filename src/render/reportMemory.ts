@@ -10,12 +10,15 @@ import { createContext, useLayoutEffect } from 'react'
 // session is lost, so the page cannot rely on a fresh document to empty this
 // store: the 401 and 403 paths call `forgetAll()` themselves.
 /** What the page hands back on arrival: which report, which values, and
- * where the reader had read to. */
+ * where the reader had read to. `aux` holds the form's choices that no
+ * value carries — the content preset, the benchmark mode — so a returning
+ * reader is handed back the form as they left it, not only its values. */
 export interface StoredReport {
     reportNumber: number
     values: unknown
     result: unknown
     scroll: number
+    aux: Record<string, unknown>
 }
 
 const store = new Map<string, StoredReport>()
@@ -63,6 +66,30 @@ export const putValues = (categoryId: string, values: unknown): void => {
             values,
             result: null,
             scroll: 0,
+            aux: {},
+        })
+    }
+}
+
+/**
+ * Record a form choice that no value carries, merged into what the page
+ * remembered before: the reader's content preset and benchmark mode belong
+ * to the remembered form as much as the values do.
+ */
+export const putAux = (
+    categoryId: string,
+    choices: Record<string, unknown>
+): void => {
+    const entry = store.get(categoryId)
+    if (entry) {
+        entry.aux = { ...entry.aux, ...choices }
+    } else {
+        store.set(categoryId, {
+            reportNumber: lastReportNumber,
+            values: undefined,
+            result: null,
+            scroll: 0,
+            aux: { ...choices },
         })
     }
 }
@@ -84,6 +111,7 @@ export const putResult = (categoryId: string, result: unknown): number => {
             values: undefined,
             result,
             scroll: 0,
+            aux: {},
         })
     }
     return lastReportNumber
@@ -100,7 +128,24 @@ export const putScroll = (categoryId: string, scroll: number): void => {
             values: undefined,
             result: null,
             scroll,
+            aux: {},
         })
+    }
+}
+
+// The pages that show a report, so the loss of a session reaches them and
+// not only the store: a page whose report is gone from the store must not
+// go on showing it.
+const sessionLossListeners = new Set<() => void>()
+
+/**
+ * Call `listener` whenever the store is emptied for the loss of a session,
+ * and return the function that stops it again.
+ */
+export const onSessionLoss = (listener: () => void): (() => void) => {
+    sessionLossListeners.add(listener)
+    return () => {
+        sessionLossListeners.delete(listener)
     }
 }
 
@@ -108,10 +153,15 @@ export const putScroll = (categoryId: string, scroll: number): void => {
  * Empty the store, as the loss of the session asks. The step entries go
  * with it: the reports they lead through are gone with the store, and the
  * counter goes on, so no history entry that survives can read as live.
+ * Mounted pages hear it too and hand their own report back: the data it
+ * rendered belongs to a session that is over.
  */
 export const forgetAll = (): void => {
     store.clear()
     stepEntries.clear()
+    for (const listener of sessionLossListeners) {
+        listener()
+    }
 }
 
 /**

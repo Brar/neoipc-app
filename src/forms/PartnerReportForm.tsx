@@ -11,7 +11,7 @@ import {
     SingleSelectOption,
     Tooltip,
 } from '@dhis2/ui'
-import React, { FC, useEffect, useMemo, useState } from 'react'
+import React, { FC, useEffect, useMemo, useRef, useState } from 'react'
 import { useAppContext } from '../AppContext'
 import { useAuthorities } from '../authority/useAuthorities'
 import LiveRegion from '../components/LiveRegion'
@@ -149,6 +149,18 @@ interface PartnerReportFormProps {
     initialValues?: PartnerReportFormValues
     /** Called with the values whenever they change, to be remembered. */
     onValuesChange?: (values: PartnerReportFormValues) => void
+    /** The content preset the returning reader had chosen, by name —
+     * handed back unapplied, since applying it would write its defaults
+     * over the values the reader left. */
+    initialPreset?: string
+    /** Called with the content preset whenever it changes, to be
+     * remembered. */
+    onPresetChange?: (preset: string) => void
+    /** The benchmark mode the returning reader had chosen. */
+    initialBenchmarkMode?: 'auto' | 'manual' | 'none'
+    /** Called with the benchmark mode whenever it changes, to be
+     * remembered. */
+    onBenchmarkModeChange?: (mode: 'auto' | 'manual' | 'none') => void
 }
 
 const PartnerReportForm: FC<PartnerReportFormProps> = ({
@@ -156,6 +168,10 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
     submitting = false,
     initialValues,
     onValuesChange,
+    initialPreset,
+    onPresetChange,
+    initialBenchmarkMode,
+    onBenchmarkModeChange,
 }) => {
     const { presets, presetsError, locales, localesError } = useReportConfig('partner-report')
     const { referenceDataSets } = useAppContext()
@@ -167,12 +183,33 @@ const PartnerReportForm: FC<PartnerReportFormProps> = ({
     useEffect(() => {
         onValuesChange?.(values)
     }, [values, onValuesChange])
-    const [preset, setPreset] = useState<string>('default')
+    const [preset, setPreset] = useState<string>(initialPreset ?? 'default')
+    useEffect(() => {
+        onPresetChange?.(preset)
+    }, [preset, onPresetChange])
+    // A remembered preset the service no longer offers is no preset: the
+    // reader's values stay as they are and the content controls unlock,
+    // as they do under Custom. Only the remembered preset is checked; the
+    // form's own default always stands, so a listing still loading or an
+    // empty map never demotes it.
+    const rememberedPreset = useRef<string | undefined>(initialPreset)
+    useEffect(() => {
+        const remembered = rememberedPreset.current
+        if (remembered === undefined) return
+        if (presets === null || presetsError !== null) return
+        rememberedPreset.current = undefined
+        if (remembered !== CUSTOM_PRESET && !(remembered in presets)) {
+            setPreset(CUSTOM_PRESET)
+        }
+    }, [presets, presetsError])
     // Benchmark selection: 'auto' derives the dataset from the partner's
     // settings; 'manual' opens the faceted picker for override.
     const [benchmarkMode, setBenchmarkMode] = useState<
         'auto' | 'manual' | 'none'
-    >('auto')
+    >(initialBenchmarkMode ?? 'auto')
+    useEffect(() => {
+        onBenchmarkModeChange?.(benchmarkMode)
+    }, [benchmarkMode, onBenchmarkModeChange])
     // Enriched department rows from the picker — used to derive the
     // selection's ancestor countries (Auto-match) and eligibility-group
     // membership (the non-core-patients gate) without a second query.

@@ -6,6 +6,7 @@ import PartnerReportForm, {
     PartnerReportFormValues,
 } from '../../forms/PartnerReportForm'
 import {
+    putAux,
     putValues,
     recall,
     ReportStepContext,
@@ -45,6 +46,20 @@ const PartnerReportPage: FC = () => {
                         | undefined
                 }
                 onValuesChange={(values) => putValues(CATEGORY, values)}
+                initialPreset={
+                    recall(CATEGORY)?.aux?.preset as string | undefined
+                }
+                onPresetChange={(preset) => putAux(CATEGORY, { preset })}
+                initialBenchmarkMode={
+                    recall(CATEGORY)?.aux?.benchmarkMode as
+                        | 'auto'
+                        | 'manual'
+                        | 'none'
+                        | undefined
+                }
+                onBenchmarkModeChange={(benchmarkMode) =>
+                    putAux(CATEGORY, { benchmarkMode })
+                }
             />
             <ReportResultPanel
                 loading={render.loading}

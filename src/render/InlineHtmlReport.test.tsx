@@ -3,7 +3,12 @@ import { createRoot, Root } from 'react-dom/client'
 import type { NavigateFunction } from 'react-router-dom'
 import { HashRouter, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import InlineHtmlReport, { REPORT_CONTAINER_ID } from './InlineHtmlReport'
-import { forgetAll, ReportStepContext } from './reportMemory'
+import {
+    forgetAll,
+    putScroll,
+    ReportStepContext,
+    useRememberedPane,
+} from './reportMemory'
 
 // Jest 27 ignores the `exports` map through which KaTeX publishes its
 // auto-render entry point; typesetting the report's math is not what these
@@ -562,5 +567,82 @@ describe('InlineHtmlReport under the browser\'s Back and Forward', () => {
 
         expect(pane.scrollTop).not.toBe(500)
         expect(document.activeElement).not.toBe(element('l-a'))
+    })
+
+    // A browser can only hold a scroll position once there is content deep
+    // enough to reach it: while the report does not stand in the pane, the
+    // pane refuses a place beyond its content, as a scroll pane with nothing
+    // to scroll clamps to its top. The remembered position must therefore
+    // reach the pane only after the report is in it, so the page ends at the
+    // place the reader left.
+    it('hands the pane its reading position only after the report stands in it', () => {
+        let held = 0
+        Object.defineProperty(pane, 'scrollTop', {
+            configurable: true,
+            get: () => held,
+            set: (value: number) => {
+                const filled =
+                    (host.querySelector(`#${REPORT_CONTAINER_ID}`)
+                        ?.childElementCount ?? 0) > 0
+                held = filled ? value : 0
+            },
+        })
+        putScroll('reports/validation', 700)
+
+        const Page = () => {
+            useRememberedPane('reports/validation')
+            return <InlineHtmlReport fragmentHtml={STEP_FIXTURE} />
+        }
+        act(() =>
+            root.render(
+                <HashRouter
+                    future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+                >
+                    <Page />
+                </HashRouter>
+            )
+        )
+
+        expect(pane.scrollTop).toBe(700)
+    })
+
+    // A chain of two followed references, the first and the second: Back
+    // onto the entry between them shows the place the reader left at the
+    // second, not the place that reference leads to; Back again shows the
+    // place left before the first; Forward walks the arrivals, each entry
+    // showing its own place.
+    it('shows what each Back left behind, and Forward finds the places again', async () => {
+        act(() => root.render(<App reportNumber={1} />))
+        pane.scrollTop = 500
+
+        follow('l-a')
+        await step()
+        expect(pane.scrollTop).toBe(700)
+
+        pane.scrollTop = 900
+        follow('l-patient')
+        await step()
+        expect(pane.scrollTop).toBe(1000)
+
+        act(() => window.history.back())
+        await step()
+        expect(window.location.hash).toBe('#/reports/validation')
+        expect(pane.scrollTop).toBe(900)
+        expect(document.activeElement).toBe(element('l-patient'))
+
+        act(() => window.history.back())
+        await step()
+        expect(pane.scrollTop).toBe(500)
+        expect(document.activeElement).toBe(element('l-a'))
+
+        act(() => window.history.forward())
+        await step()
+        expect(pane.scrollTop).toBe(700)
+        expect(document.activeElement).toBe(element('shared'))
+
+        act(() => window.history.forward())
+        await step()
+        expect(pane.scrollTop).toBe(1000)
+        expect(document.activeElement).toBe(element('patient-P-12345'))
     })
 })

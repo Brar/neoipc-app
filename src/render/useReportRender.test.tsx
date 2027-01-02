@@ -183,6 +183,43 @@ describe('useReportRender', () => {
         })
     })
 
+    // Leaving the page retires the run's state and its memory, but never
+    // the file the reader ordered: the answer still ends in the download
+    // after the page is gone, while nothing is written to a store nobody
+    // stands at to read.
+    it('hands a file ordered before the page was left to the browser', async () => {
+        const blob = {} as Blob
+        const pdf: RenderResult = {
+            format: 'pdf',
+            blob,
+            suggestedFileName: 'partner-report.pdf',
+        }
+        let resolveRender: (value: RenderResult) => void
+        const render = jest.fn().mockReturnValue(
+            new Promise<RenderResult>((resolve) => {
+                resolveRender = resolve
+            })
+        )
+        const { result, unmount } = renderHook(() =>
+            useReportRender(render, 'useReportRender.test')
+        )
+        act(() => {
+            void result.current.submit({})
+        })
+
+        unmount()
+        await act(async () => {
+            resolveRender(pdf)
+            await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+
+        expect(mockedDownloadBlob).toHaveBeenCalledWith(
+            blob,
+            'partner-report.pdf'
+        )
+        expect(recall('useReportRender.test')).toBeUndefined()
+    })
+
     it('reset() clears a previously stored result', async () => {
         const html: RenderResult = { format: 'html', fragmentHtml: '<p>x</p>' }
         const render = jest.fn().mockResolvedValue(html)
@@ -257,6 +294,54 @@ describe('useReportRender', () => {
 
         expect(recall('useReportRender.test')).toBeUndefined()
         expect(recall('useReportRender.test.other')).toBeUndefined()
+    })
+
+    // The store is also emptied from outside the page: the app's own entry
+    // refresh hits a 401 and calls `forgetAll()` while this page still
+    // shows a report. The forget then reaches the page that stands there.
+    it('hands the page back its empty state when the store is emptied from outside', async () => {
+        const html: RenderResult = { format: 'html', fragmentHtml: '<p>shown</p>' }
+        const render = jest.fn().mockResolvedValue(html)
+        const { result } = renderHook(() =>
+            useReportRender(render, 'useReportRender.test')
+        )
+        await act(async () => {
+            await result.current.submit({})
+        })
+        expect(result.current.result).toEqual(html)
+
+        act(() => forgetAll())
+
+        expect(result.current.result).toBeNull()
+        expect(result.current.reportNumber).toBeNull()
+    })
+
+    it('keeps a run in flight across a session loss out of the state and the store', async () => {
+        const late: RenderResult = { format: 'html', fragmentHtml: '<p>late</p>' }
+        let resolveLate: (value: RenderResult) => void
+        const pending = new Promise<RenderResult>((resolve) => {
+            resolveLate = resolve
+        })
+        const render = jest.fn().mockReturnValue(pending)
+        const { result } = renderHook(() =>
+            useReportRender(render, 'useReportRender.test')
+        )
+
+        let running!: Promise<void>
+        act(() => {
+            running = result.current.submit({})
+        })
+
+        act(() => forgetAll())
+
+        await act(async () => {
+            resolveLate!(late)
+            await running
+        })
+
+        expect(result.current.result).toBeNull()
+        expect(result.current.loading).toBe(false)
+        expect(recall('useReportRender.test')).toBeUndefined()
     })
 
     // A slow answer of a superseded run reaches neither the state nor the

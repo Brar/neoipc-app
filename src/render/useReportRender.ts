@@ -3,7 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { NeoipcReportingError } from '../api/neoipcReporting'
 import { enrichError } from '../api/problemDetails'
 import { downloadBlob, RenderResult } from '../api/reports'
-import { forgetAll, putResult, recall } from './reportMemory'
+import {
+    forgetAll,
+    onSessionLoss,
+    putResult,
+    recall,
+} from './reportMemory'
 
 interface UseReportRenderState {
     loading: boolean
@@ -57,10 +62,15 @@ interface UseReportRender<TValues> extends UseReportRenderState {
  * handed the same report; every run that ends without a visible result
  * — a download, an error, a reset — clears it, leaving nothing to bring
  * back. A run that loses the session empties the whole store, as the
- * app does not reload and cannot rely on a fresh document to do it.
- * Each newer action — a further submit, a reset, leaving the page —
- * retires the runs before it: a late answer of a retired run reaches
- * neither the state nor the store.
+ * app does not reload and cannot rely on a fresh document to do it;
+ * every mounted page hears the emptying and hands its own report back,
+ * while the error the service sends an in-flight run still reaches the
+ * reader. Each newer action — a further submit, a reset, leaving the
+ * page — retires the runs before it: a late answer of a retired run
+ * reaches neither the state nor the store. A file ordered before the
+ * page was left is the exception, and the rule's other half: leaving
+ * retires the state and the memory of a run, never the download the
+ * reader asked for, so that answer still ends in the browser.
  */
 export const useReportRender = <TValues>(
     render: (baseUrl: string, values: TValues) => Promise<RenderResult>,
@@ -91,6 +101,15 @@ export const useReportRender = <TValues>(
     // a run whose number a newer action has retired writes nothing, so a
     // slow answer cannot overwrite — or clear — what a newer one gave.
     const runIdRef = useRef(0)
+    // Session losses this hook has witnessed. A run answers into the state
+    // only while no loss has come between its start and its answer — but
+    // only for answers: the error a run takes from the lost session still
+    // reaches the reader.
+    const lossesRef = useRef(0)
+    // The run that stood live when the page was left. Its file was ordered
+    // and may still arrive: leaving retires the state and the memory of a
+    // run, never the download the reader asked for.
+    const leftRunRef = useRef(0)
 
     const stopTimer = useCallback(() => {
         if (intervalRef.current !== null) {
@@ -101,15 +120,34 @@ export const useReportRender = <TValues>(
 
     useEffect(
         () => () => {
+            leftRunRef.current = runIdRef.current
             runIdRef.current += 1
             stopTimer()
         },
         [stopTimer]
     )
 
+    useEffect(
+        () =>
+            onSessionLoss(() => {
+                lossesRef.current += 1
+                stopTimer()
+                setState({
+                    loading: false,
+                    elapsedSeconds: 0,
+                    result: null,
+                    error: null,
+                    downloaded: false,
+                })
+                setReportNumber(null)
+            }),
+        [stopTimer]
+    )
+
     const submit = useCallback(
         async (values: TValues) => {
             const runId = (runIdRef.current += 1)
+            const losses = lossesRef.current
             stopTimer()
             const start = Date.now()
             setState({
@@ -134,7 +172,17 @@ export const useReportRender = <TValues>(
 
             try {
                 const rendered = await render(baseUrl, values)
-                if (runIdRef.current !== runId) return
+                if (rendered.format !== 'html' && leftRunRef.current === runId) {
+                    // The page was left while this run stood live: its
+                    // answer still ends in the file that was ordered, and
+                    // reaches neither state nor store — there is no page
+                    // standing there to write to.
+                    downloadBlob(rendered.blob, rendered.suggestedFileName)
+                    return
+                }
+                if (runIdRef.current !== runId || lossesRef.current !== losses) {
+                    return
+                }
                 stopTimer()
                 if (rendered.format !== 'html') {
                     downloadBlob(rendered.blob, rendered.suggestedFileName)
