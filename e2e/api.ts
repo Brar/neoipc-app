@@ -244,19 +244,26 @@ export async function deleteReferenceData(
     await ctx.delete(`${NEOIPC_BASE}/admin/reference-data/${encodeURIComponent(id)}`)
 }
 
-/** Set the current user's DHIS2 UI locale (`POST /api/userSettings/keyUiLocale?value=`). */
-export async function setUiLocale(
+/** DHIS2's two language settings of an account: the metadata's language and the interface's. */
+export type LocaleSetting = 'keyDbLocale' | 'keyUiLocale'
+
+/** Set one of the current user's DHIS2 locales (`POST /api/userSettings/<setting>?value=`). */
+export async function setLocale(
     ctx: APIRequestContext,
+    setting: LocaleSetting,
     locale: string
 ): Promise<void> {
-    const res = await ctx.post('/api/userSettings/keyUiLocale', {
+    const res = await ctx.post(`/api/userSettings/${setting}`, {
         params: { value: locale },
     })
-    await ensureOk(res, `set keyUiLocale=${locale}`)
+    await ensureOk(res, `set ${setting}=${locale}`)
 }
 
-/** Clear the current user's DHIS2 UI locale, restoring the instance default. */
-export async function clearUiLocale(ctx: APIRequestContext): Promise<void> {
-    const res = await ctx.delete('/api/userSettings/keyUiLocale')
-    await ensureOk(res, 'clear keyUiLocale')
+/** Clear one of the current user's DHIS2 locales, restoring the instance default. */
+export async function clearLocale(
+    ctx: APIRequestContext,
+    setting: LocaleSetting
+): Promise<void> {
+    const res = await ctx.delete(`/api/userSettings/${setting}`)
+    await ensureOk(res, `clear ${setting}`)
 }

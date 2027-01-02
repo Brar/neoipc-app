@@ -12,10 +12,9 @@ export interface ValidationRulesState {
 
 /**
  * Fetches the Validation Report's rule catalogue on mount, and again when
- * the DHIS2 base URL or the interface language changes, with the summaries
- * in the interface language where the report carries them and in English
- * otherwise. A response to a superseded request is dropped, however late it
- * arrives.
+ * the DHIS2 base URL or the app's language changes, with the summaries in
+ * that language where the report carries them and in English otherwise. A
+ * response to a superseded request is dropped, however late it arrives.
  */
 export const useValidationRules = (): ValidationRulesState => {
     const { baseUrl } = useConfig()

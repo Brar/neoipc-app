@@ -228,7 +228,7 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
     // the comparison effect below restates the notice from them. The reset
     // runs during render, keeping the previous values in state so an
     // interrupted render cannot strand a half-reset: the exclusion gate
-    // already hides a ended half at the commit, while the all-departments
+    // already hides an ended half at the commit, while the all-departments
     // sentence beside the notice is gated on this state, and react-dom
     // flushes passive effects synchronously only after discrete input — a
     // commit from a router transition or the promise-scheduled read would
@@ -334,8 +334,8 @@ const OrganisationUnitMultiSelect: FC<OrganisationUnitMultiSelectProps> = ({
                     ? `${row.parent.displayName} — ${row.displayName}`
                     : row.displayName,
         }))
-        // The app's language decides the collation: without the third
-        // argument, the browser's own language orders the departments.
+        // The app's language decides the collation: without it, the
+        // browser's own language orders the departments.
         .sort((a, b) => a.label.localeCompare(b.label, i18n.language))
 
     // Decided only once the rows are in: while loading, `pickableCodes` is empty

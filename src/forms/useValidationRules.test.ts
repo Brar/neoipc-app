@@ -38,7 +38,7 @@ describe('useValidationRules', () => {
     })
 
     // The service's rule summaries are keyed by the bare language, while the
-    // interface language arrives as a full tag in either separator's form.
+    // app's language can be a full tag, in either separator's form.
     it.each([
         ['de-DE', 'de'],
         ['pt_BR', 'pt'],
@@ -56,7 +56,7 @@ describe('useValidationRules', () => {
     // React 18 ignores a state update on an unmounted component without a
     // warning, so what the guard against a superseded request changes is
     // visible only while the hook stays mounted: a request made for an
-    // earlier interface language must not overwrite the current one's rules.
+    // earlier language of the app must not overwrite the current one's rules.
     it('keeps the current language\'s rules when an earlier request answers last', async () => {
         const german = deferred<ValidationRule[]>()
         const french = deferred<ValidationRule[]>()

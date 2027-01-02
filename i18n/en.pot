@@ -12,11 +12,11 @@ msgstr "(any)"
 msgid "(backend default)"
 msgstr "(backend default)"
 
-msgid "(interface language if available, otherwise English)"
-msgstr "(interface language if available, otherwise English)"
-
 msgid "(none)"
 msgstr "(none)"
+
+msgid "(this app's language if available, otherwise English)"
+msgstr "(this app's language if available, otherwise English)"
 
 msgid "..."
 msgstr "..."
@@ -275,11 +275,11 @@ msgid "Language"
 msgstr "Language"
 
 msgid ""
-"Leave blank to use your DHIS2 interface language if the report is available "
-"in it, and English otherwise."
+"Leave blank to use this app's language if the report is available in it, and "
+"English otherwise."
 msgstr ""
-"Leave blank to use your DHIS2 interface language if the report is available "
-"in it, and English otherwise."
+"Leave blank to use this app's language if the report is available in it, and "
+"English otherwise."
 
 msgid "Leave empty to validate every department you can see."
 msgstr "Leave empty to validate every department you can see."
